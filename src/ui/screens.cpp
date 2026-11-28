@@ -11,6 +11,7 @@
 #include "config/eq_screen_config.h"   // [Prompt 49a/49b] розкладка екрана EQ + Balance
 #include "config/screens_config.h"
 #include "config/station_list_config.h"   // [S2c2b] розкладка екрана «Список станцій»
+#include "config/service_screens_config.h"   // [S2c2c] розкладка WifiSetup / OtaUpdate / IrLearn
 #include "audio/vu_source.h"      // [Prompt 17] рівні VU (читаються напряму); [Prompt 48d] + VuSourceLinePath
 #include "config/features.h"
 #include "config/line_path_config.h"  // [Prompt 48d] LINE_PATH_ENABLE (раніше приходив через adc_vu.h)
@@ -69,7 +70,8 @@
 // ВСЮ панель 320×240 (screens_cfg::main_layout): смуга стану, годинник і дата (TimeService::getLocal),
 // погода (WeatherService::getStatus, раз на секунду, без мережі), тег джерела, назва станції / входу,
 // рядок треку, VU L / R і число гучності. Старі drawRadio / drawExternal / верхня смуга іконок / «Маяк-233»
-// прибрано. Решта екранів лишається у верхніх 320×170 (DisplayManager::setFullPanel(false)).
+// прибрано. [S2c2c] Усі екрани (включно зі Standby, WifiSetup, OtaUpdate, IrLearn, «Restarting...») — на всю панель
+// 320×240; розкладка службових екранів — config/service_screens_config.h.
 // Часткова передача: якщо змінились лише VU і / або рядки marquee, на панель іде лише смуга з цими
 // рядками (DisplayManager::setPushBand), інакше весь кадр. Мова написів основного екрана — українська
 // (рішення власника 2026-11-27); «Restarting...», EQ, список станцій тощо — як раніше.
@@ -87,6 +89,7 @@ namespace c = screens_cfg;
 namespace dc = display_cfg;
 namespace ml = screens_cfg::main_layout;
 namespace slc = station_list_cfg;           // [S2c2b] список станцій 320×240
+namespace ssc = service_screen_cfg;         // [S2c2c] службові екрани 320×240 (WifiSetup / OtaUpdate / IrLearn)
 
 static_assert(std::is_trivially_copyable<AppStateData>::value,
               "AppStateData має бути POD для memcmp");
@@ -1048,48 +1051,73 @@ void drawPlaceholder(const char* text) {
     drawCentered(text, c::kPlaceholderY, FontSize::Large, dc::kColorFg);
 }
 
-// [Prompt 12] Екран Mode::WifiSetup: до чого підключитись і що відкрити на телефоні.
-void drawWifiSetup(const AppStateData& s) {
-    drawCentered("Setup Wi-Fi", c::kWifiSetupTitleY, FontSize::Large, dc::kColorFg);
-    drawCentered(s.wifiSsid[0] ? s.wifiSsid : defaults::kApSsid, c::kWifiSetupSsidY,
-                 FontSize::Small, c::kColorAccent);
-    char url[32];
-    snprintf(url, sizeof(url), "http://%s", s.wifiIp[0] ? s.wifiIp : "192.168.4.1");
-    drawCentered(url, c::kWifiSetupIpY, FontSize::Small, c::kColorDim);
-    // [Prompt 28] Підказка: OK (кнопка / енкодер / IR) запускає офлайн-режим.
-    drawCentered("OK: work offline", c::kWifiSetupHintY, FontSize::Small, c::kColorDim);
+// [S2c2c] Спільна шапка службових екранів 320×240 (WifiSetup / OtaUpdate / IrLearn): смуга кольору смуги стану,
+// заголовок Small зліва, розділова лінія — той самий вигляд, що в EQ + Balance і списку станцій.
+void drawServiceHeader(const char* title) {
+    D::fillRect(0, 0, ssc::kPanelW, ssc::kHeaderH, ssc::kColorHeaderBg);
+    D::drawText(title, ssc::kHeaderPadX, ssc::kHeaderTitleY, FontSize::Small, ssc::kColorHeaderTitle);
+    D::drawLine(0, ssc::kHeaderLineY, static_cast<int16_t>(ssc::kPanelW - 1), ssc::kHeaderLineY,
+                ssc::kColorHeaderLine);
 }
 
-// [Prompt 15] Екран Mode::IrLearn: статус (Small) над назвою дії (Large), підказка під нею.
-// Лише інформаційний: підтвердження/скасування робиться з вебу. Статус «Waiting» дає
-// «Press remote button for» просто над назвою дії - фраза читається разом з нею.
+// [Prompt 12] Екран Mode::WifiSetup: до чого підключитись і що відкрити на телефоні.
+// [S2c2c] На всю панель: шапка «Налаштування Wi-Fi», блоки «Мережа» (назва AP) і «Адреса» (адреса порталу), нижня
+// смуга-підказка «OK: працювати офлайн» ([Prompt 28]: OK — кнопка / енкодер / IR — запускає офлайн-режим).
+// Дані ті самі, що й раніше: AppState.wifiSsid (запасно defaults::kApSsid) і AppState.wifiIp (запасно 192.168.4.1).
+void drawWifiSetup(const AppStateData& s) {
+    namespace w = ssc::wifi;
+    drawServiceHeader(w::kTitleText);
+
+    char fit[48];   // fitText: cap >= довжина джерела + 8 (SSID <= 32 символи; URL ~ 22)
+    D::drawText(w::kLabelNetwork, ssc::kSideMargin, w::kNetLabelY, FontSize::Tiny, w::kColorLabel);
+    fitText(s.wifiSsid[0] ? s.wifiSsid : defaults::kApSsid, fit, sizeof(fit), FontSize::Large, ssc::kContentW);
+    D::drawText(fit, ssc::kSideMargin, w::kNetValueY, FontSize::Large, w::kColorSsid);
+
+    char url[40];
+    snprintf(url, sizeof(url), "%s%s", w::kUrlPrefix, s.wifiIp[0] ? s.wifiIp : w::kUrlFallbackIp);
+    D::drawText(w::kLabelAddress, ssc::kSideMargin, w::kUrlLabelY, FontSize::Tiny, w::kColorLabel);
+    fitText(url, fit, sizeof(fit), FontSize::Large, ssc::kContentW);
+    D::drawText(fit, ssc::kSideMargin, w::kUrlValueY, FontSize::Large, w::kColorUrl);
+
+    D::fillRect(0, w::kHintBarY, ssc::kPanelW, w::kHintBarH, w::kColorHintBg);
+    D::drawLine(0, w::kHintBarY, static_cast<int16_t>(ssc::kPanelW - 1), w::kHintBarY, ssc::kColorHeaderLine);
+    drawCentered(w::kHintText, w::kHintTextY, FontSize::Small, w::kColorHint);
+}
+
+// [Prompt 15] Екран Mode::IrLearn: статус (Small) над назвою дії, підказка під нею. Лише інформаційний:
+// підтвердження / скасування робиться з вебу.
+// [S2c2c] На всю панель: шапка «Навчання пульта», блок по центру висоти: статус · назва дії (XLarge; якщо не влізає
+// у ssc::kContentW — Large у тому самому слоті) · підказка (лише «конфлікт», місце зарезервоване). Логіка статусів,
+// джерела даних (AppState.irLearn*, action_names) і порядок ті самі.
 void drawIrLearn(const AppStateData& s) {
-    char line[40];
+    namespace r = ssc::ir;
+    drawServiceHeader(r::kTitleText);
+
+    char line[96];
     const char* hint = "";
     uint16_t color = c::kColorDim;
 
     switch (s.irLearnStatus) {
         case IrLearnStatus::Waiting:
-            strlcpy(line, "Press remote button for", sizeof(line));
-            color = c::kColorAccent;
+            strlcpy(line, r::kTextWaiting, sizeof(line));
+            color = r::kColorWaiting;
             break;
         case IrLearnStatus::Confirm:
-            strlcpy(line, "Press again to confirm", sizeof(line));
-            color = c::kColorAccent;
+            strlcpy(line, r::kTextConfirm, sizeof(line));
+            color = r::kColorConfirm;
             break;
         case IrLearnStatus::Success:
-            strlcpy(line, "Learned!", sizeof(line));
-            color = c::kColorOk;
+            strlcpy(line, r::kTextSuccess, sizeof(line));
+            color = r::kColorSuccess;
             break;
         case IrLearnStatus::Timeout:
-            strlcpy(line, "Timeout", sizeof(line));
-            color = c::kColorBad;
+            strlcpy(line, r::kTextTimeout, sizeof(line));
+            color = r::kColorTimeout;
             break;
         case IrLearnStatus::Conflict:
-            snprintf(line, sizeof(line), "Already used by %s",
-                     action_names::name(s.irLearnConflictWith));
-            hint = "Resolve on web";
-            color = c::kColorBad;
+            snprintf(line, sizeof(line), r::kTextConflictFmt, action_names::name(s.irLearnConflictWith));
+            hint = r::kHintConflict;
+            color = r::kColorConflict;
             break;
         case IrLearnStatus::Idle:
         default:
@@ -1097,32 +1125,49 @@ void drawIrLearn(const AppStateData& s) {
             break;
     }
 
-    char text[48];  // fitText: cap >= довжина джерела + 8
-    fitText(line, text, sizeof(text), FontSize::Small, c::kContentW);
-    drawCentered(text, c::kIrStatusY, FontSize::Small, color);
-    drawCentered(action_names::name(s.irLearnTarget), c::kIrActionY, FontSize::Large,
-                 dc::kColorFg);
+    char text[112];  // fitText: cap >= довжина джерела + 8
+    fitText(line, text, sizeof(text), FontSize::Small, ssc::kContentW);
+    if (text[0] != '\0') drawCentered(text, r::kStatusY, FontSize::Small, color);
+
+    const char* action = action_names::name(s.irLearnTarget);
+    FontSize actionFont = FontSize::XLarge;
+    int16_t actionY = r::kActionY;
+    if (UiFonts::textWidth(action, FontSize::XLarge) > ssc::kContentW) {
+        actionFont = FontSize::Large;
+        actionY = static_cast<int16_t>(actionY + r::kActionLargeDy);
+    }
+    char name[64];
+    fitText(action, name, sizeof(name), actionFont, ssc::kContentW);
+    drawCentered(name, actionY, actionFont, r::kColorAction);
+
     if (hint[0] != '\0') {
-        drawCentered(hint, c::kIrHintY, FontSize::Small, c::kColorDim);
+        fitText(hint, text, sizeof(text), FontSize::Small, ssc::kContentW);
+        drawCentered(text, r::kHintY, FontSize::Small, r::kColorHint);
     }
 }
 
-// [Prompt 16] Екран Mode::OtaUpdate: великий відсоток по центру + смуга; під час прошивки
-// дивляться на пристрій, а не на телефон. Три крапки ASCII, не «…»: U+2026 немає в шрифті
-// (ASCII/Latin-1/Latin Ext-A/кирилиця).
+// [Prompt 16] Екран Mode::OtaUpdate: великий відсоток по центру + смуга; під час прошивки дивляться на пристрій, а не на
+// телефон. Читає лише AppState.otaProgress.
+// [S2c2c] На всю панель: шапка «Оновлення прошивки», відсоток (XLarge), смуга прогресу на всю ширину вмісту (28 px),
+// підказка «Не вимикайте живлення». Малюється лише при зміні знімка стану (frame() не перемальовує без змін), без
+// блокувань і без звернень до мережі / flash.
 void drawOtaUpdate(const AppStateData& s) {
+    namespace o = ssc::ota;
     const uint8_t pct = s.otaProgress > 100 ? 100 : s.otaProgress;
-    drawCentered("Updating...", c::kOtaTitleY, FontSize::Large, dc::kColorFg);
+    drawServiceHeader(o::kTitleText);
+
     char num[8];
     snprintf(num, sizeof(num), "%u%%", static_cast<unsigned>(pct));
-    drawCentered(num, c::kOtaPercentY, FontSize::Large, c::kColorAccent);
-    D::drawRect(c::kOtaBarX, c::kOtaBarY, c::kOtaBarW, c::kOtaBarH, c::kColorDim);
-    const int16_t inner = static_cast<int16_t>(c::kOtaBarW - 2);
+    drawCentered(num, o::kPercentY, FontSize::XLarge, o::kColorPercent);
+
+    D::drawRect(o::kBarX, o::kBarY, o::kBarW, o::kBarH, o::kColorBarFrame);
+    const int16_t inner = static_cast<int16_t>(o::kBarW - 2);
     const int16_t fillW = static_cast<int16_t>((static_cast<int32_t>(inner) * pct) / 100);
     if (fillW > 0) {
-        D::fillRect(c::kOtaBarX + 1, c::kOtaBarY + 1, fillW, c::kOtaBarH - 2, c::kColorAccent);
+        D::fillRect(static_cast<int16_t>(o::kBarX + 1), static_cast<int16_t>(o::kBarY + 1), fillW,
+                    static_cast<int16_t>(o::kBarH - 2), o::kColorBarFill);
     }
-    drawCentered("Do not power off", c::kOtaHintY, FontSize::Small, c::kColorDim);
+    drawCentered(o::kHintText, o::kHintY, FontSize::Small, o::kColorHint);
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,19 +1201,27 @@ bool frame() {
     handleModeChange(s.mode);
     wifiBarsUpdate(s);   // [Prompt 36] гістерезис іконки Wi-Fi; зміна rssi вже дає зміну знімка
 
-    // [S2c1] Основний екран = Radio / ExternalInput (не під час «тихого» перезапуску): 240 рядків, решта — 170.
+    // [S2c1] Основний екран = Radio / ExternalInput (не під час «тихого» перезапуску).
     const bool mainScreen = !s.restarting && (s.mode == Mode::Radio || s.mode == Mode::ExternalInput);
-    // [S2c2a] Екран EQ + Balance теж виводиться на всю панель 320×240 (решта меню лишається у 170 рядках до S2c2b).
-    const bool eqScreen = !s.restarting && s.mode == Mode::Menu && s.menuContext == MenuContext::EqBalance;
-    // [S2c2b] Список станцій теж на всю панель 320×240 (решта меню / екранів лишається у 170 рядках до S2c2c).
-    const bool stationListScreen = !s.restarting && s.mode == Mode::Menu && s.menuContext == MenuContext::StationList;
 
     // full — потрібен повний вивід кадру (змінилось щось поза VU / marquee); інакше лише рядки [rowMin, rowMax).
     bool full = !s_havePrev || memcmp(&s, &s_prev, sizeof(s)) != 0;
+    // [S2c2c] OTA: якщо порівняно з минулим кадром змінився ЛИШЕ otaProgress — передаємо тільки рядки відсотка
+    // й смуги (ssc::ota::kProgressBand*). Будь-яка сумнівність (інший режим, інші поля, відмінності в
+    // байтах вирівнювання) -> звичайний повний кадр.
+    bool otaOnly = false;
+    if (full && s_havePrev && s.mode == Mode::OtaUpdate && s_prev.mode == Mode::OtaUpdate) {
+        AppStateData a = s;
+        AppStateData b = s_prev;
+        a.otaProgress = 0;
+        b.otaProgress = 0;
+        otaOnly = (memcmp(&a, &b, sizeof(a)) == 0);
+    }
     if (full) {
         s_prev = s;
         s_havePrev = true;
     }
+    if (otaOnly) full = false;   // рядки позначаються нижче (markRows); гістерезис Wi-Fi нижче може знову підняти full
     if (static_cast<int>(s_wifiBars) != s_wifiBarsDrawn) {   // гістерезис змінив іконку без зміни знімка
         s_wifiBarsDrawn = s_wifiBars;
         full = true;
@@ -1179,6 +1232,7 @@ bool frame() {
         if (y < rowMin) rowMin = y;
         if (y + h > rowMax) rowMax = y + h;
     };
+    if (otaOnly) markRows(ssc::ota::kProgressBandY, ssc::ota::kProgressBandH);   // [S2c2c]
 
     // [S2c1] Годинник і погода: неблокуючі знімки (раз на kClockPollMs / kWeatherPollMs), без мережі.
     if (mainScreen) {
@@ -1262,7 +1316,7 @@ bool frame() {
 
     if (!full && rowMax < 0) return false;   // панель лишається як була
 
-    D::setFullPanel(mainScreen || eqScreen || stationListScreen);   // [S2c1] 240 рядків для основного екрана, [S2c2a] EQ + Balance, [S2c2b] список станцій; 170 для решти
+    D::setFullPanel(true);   // [S2c2c] усі екрани на всю панель 320×240 (режим 170 рядків більше не використовується; повторний виклик — без дії)
     D::fillScreen(dc::kColorBg);
     if (s.restarting) {  // [Prompt 28] «тихий» перезапуск: один рядок замість будь-якого екрана
         drawPlaceholder("Restarting...");  // три крапки ASCII: U+2026 немає у шрифті
@@ -1285,7 +1339,7 @@ bool frame() {
     // [L1] Список станцій не на екрані — наступне відкриття почнеться з початкового положення вікна.
     if (!(s.mode == Mode::Menu && s.menuContext == MenuContext::StationList)) listWindowReset();
     // [S2c1] Змінились лише VU / marquee: передати тільки їхні рядки (буфер перемальовано повністю).
-    if (mainScreen && ml::kPartialPush && !full && rowMax > rowMin) {
+    if (((mainScreen && ml::kPartialPush) || otaOnly) && !full && rowMax > rowMin) {   // [S2c2c] + OTA
         D::setPushBand(static_cast<int16_t>(rowMin), static_cast<int16_t>(rowMax - rowMin));
     }
     return true;
