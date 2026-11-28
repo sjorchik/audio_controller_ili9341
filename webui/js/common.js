@@ -2,7 +2,7 @@
 /* Спільний код усіх сторінок (Prompt 19). Підключати ПЕРШИМ. Опис: docs/web_ui.md. */
 
 const CONFIG = {
-  deviceName: 'Аудіоконтролер',
+  deviceName: 'AudioCtrl',    // назва в шапці всіх сторінок (W1)
   apiTimeoutMs: 6000,        // тайм-аут одного запиту
   pollStatusMs: 1000,        // період опитування /api/status
   pollBackoffFactor: 2,      // множник інтервалу після кожної помилки
@@ -24,6 +24,11 @@ const CONFIG = {
   marqueePxPerSec: 40,       // швидкість біжучого рядка
   marqueePauseS: 2,          // пауза на краях біжучого рядка
   resizeDebounceMs: 150,
+  // --- Головна: годинник і погода (W1; web_api.md §16, §17) ---
+  clockSyncMs: 60000,        // GET /api/time + GET /api/weather раз на хвилину (між ними час тікає локально щосекунди)
+  clockRetryMs: 30000,       // повтор після невдалої синхронізації
+  weatherStaleMs: 7200000,   // дані погоди старші за 2 год показуємо приглушено
+  hpaToMmHg: 0.750062,       // 1 гПа = 0,750062 мм рт. ст. (рішення власника 2026-11-28)
   // --- Станції (Prompt 20) ---
   stationsPollMs: 3000,      // повільніше опитування /api/status на сторінці «Станції»
   stationsWriteTimeoutMs: 10000, // POST/PUT/DELETE/move (запис у flash)
@@ -264,6 +269,60 @@ function downloadBlob(blob, name) {
   const a = el('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/* ---------- Час, дата, погода (W1; web_api.md §16, §17) ---------- */
+/* Дні тижня (скорочено) й місяці (родовий відмінок) — українською. Індекс дня — Date.getUTCDay(): 0 = неділя. */
+const UA_WEEKDAYS_SHORT = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const UA_MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+/* Поле condition з GET /api/weather -> короткий опис. Невідоме значення (в т.ч. 'unknown') -> порожній рядок. */
+const WEATHER_CONDITIONS_UK = {
+  clear: 'ясно', partly_cloudy: 'мінлива хмарність', cloudy: 'хмарно', fog: 'туман',
+  drizzle: 'мряка', rain: 'дощ', snow: 'сніг', thunder: 'гроза',
+};
+
+/* GET /api/time: date «YYYY-MM-DD» + local «HH:MM:SS» -> «умовні UTC-мілісекунди» (Date.UTC із компонентів ЛОКАЛЬНОГО часу пристрою).
+   Часовий пояс браузера не бере участі: далі час іде як Date.now() − момент отримання, а читається через getUTC*(). Некоректно -> null. */
+function parseDeviceLocal(date, time) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof date === 'string' ? date : '');
+  const t = /^(\d{2}):(\d{2}):(\d{2})$/.exec(typeof time === 'string' ? time : '');
+  if (!m || !t) return null;
+  const [y, mo, d, h, mi, s] = [m[1], m[2], m[3], t[1], t[2], t[3]].map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return null;
+  return Date.UTC(y, mo - 1, d, h, mi, s);
+}
+/* «14:35». ms — умовні UTC-мілісекунди (parseDeviceLocal + ітік). */
+function formatClockHm(ms) {
+  const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
+  return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
+/* «пт, 27 листопада». */
+function formatUaDate(ms) {
+  const d = new Date(ms);
+  return UA_WEEKDAYS_SHORT[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + UA_MONTHS_GEN[d.getUTCMonth()];
+}
+function weatherConditionUk(code) {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(WEATHER_CONDITIONS_UK, code) ? WEATHER_CONDITIONS_UK[code] : '';
+}
+/* «−1°» (справжній мінус U+2212), «0°», «3°»; не число -> «--». */
+function fmtTempC(v) {
+  if (typeof v !== 'number' || !isFinite(v)) return '--';
+  const r = Math.round(v);
+  return (r < 0 ? '\u2212' + (-r) : String(r)) + '°';
+}
+/* «2,1 м/с», «3 м/с»; не число -> «--». */
+function fmtWindMs(v) {
+  if (typeof v !== 'number' || !isFinite(v)) return '--';
+  return String(Math.round(v * 10) / 10).replace('.', ',') + ' м/с';
+}
+/* Тиск: гПа (API) -> «761 мм рт. ст.»; не число -> «--». Коефіцієнт — CONFIG.hpaToMmHg. */
+function fmtPressureMm(hpa) {
+  if (typeof hpa !== 'number' || !isFinite(hpa)) return '--';
+  return Math.round(hpa * CONFIG.hpaToMmHg) + ' мм рт. ст.';
+}
+/* Кут повороту стрілки, яка в початковому стані дивиться вгору: windDirDeg = «звідки», дме «куди» = «звідки» + 180°. */
+function windArrowDeg(fromDeg) {
+  return (((fromDeg % 360) + 360) % 360 + 180) % 360;
 }
 
 /* ---------- Іконки (інлайн-SVG) ---------- */

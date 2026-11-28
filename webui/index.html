@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
-<title>Аудіоконтролер</title>
+<meta name="color-scheme" content="dark">
+<title>AudioCtrl</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#14171c">
 <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-row">
-    <h1 class="brand" id="brand">Аудіоконтролер</h1>
+    <h1 class="brand" id="brand">AudioCtrl</h1>
     <span id="wifi" class="wifi" role="img"></span>
     <button id="btn-power" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Живлення" data-icon="power"></button>
   </div>
@@ -32,57 +32,87 @@
     <button id="btn-wake" class="btn btn-primary btn-lg" type="button"><span data-icon="power"></span>Увімкнути</button>
   </section>
 
-  <div id="live" class="home-grid">
-    <div class="col">
-      <fieldset id="grp-player" class="group card hero">
-        <legend class="visually-hidden">Плеєр</legend>
-        <div class="hero-head">
-          <span id="badge" class="badge badge-muted">…</span>
-          <span id="input-name" class="muted"></span>
-        </div>
-        <p id="menu-note" class="hint" role="status" hidden></p>
-        <div id="station-name" class="marquee hero-name"><span></span></div>
-        <div id="track" class="marquee hero-track"><span></span></div>
-        <div id="dial" class="dial" hidden>
-          <div class="dial-scale"><i id="dial-needle" class="dial-needle"></i></div>
-          <span id="dial-caption" class="muted dial-caption"></span>
-        </div>
-        <p id="player-hint" class="hint" hidden></p>
-        <div class="transport">
-          <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
-          <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
-          <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
-        </div>
-      </fieldset>
+  <div id="live">
+    <p id="menu-note" class="note" role="status" hidden></p>
 
-      <fieldset id="grp-input" class="group card">
-        <legend class="card-title">Вхід</legend>
-        <div id="inputs" class="seg" role="radiogroup" aria-label="Вхід"></div>
-      </fieldset>
+    <div class="home-grid">
+      <!-- Ліворуч (на телефоні — зверху): годинник і погода, вхід, гучність -->
+      <div class="col">
+        <section id="card-clock" class="card wx-card" aria-label="Час і погода">
+          <div class="wx-top">
+            <div class="wx-clock">
+              <div id="clk-time" class="clk-time num">--:--</div>
+              <div id="clk-date" class="clk-date">Час невідомий</div>
+            </div>
+            <div class="wx-now">
+              <div id="wx-city" class="wx-city"></div>
+              <div class="wx-temp-row">
+                <span id="wx-temp" class="wx-temp num">--</span>
+                <span id="wx-cond" class="wx-cond"></span>
+              </div>
+            </div>
+          </div>
+          <dl class="wx-stats">
+            <div class="wx-stat"><dt>Вітер</dt><dd><span id="wx-arrow" class="wx-arrow" data-icon="arrow-up" hidden></span><span id="wx-wind">--</span></dd></div>
+            <div class="wx-stat"><dt>Вологість</dt><dd id="wx-hum">--</dd></div>
+            <div class="wx-stat"><dt>Тиск</dt><dd id="wx-press">--</dd></div>
+          </dl>
+          <p class="wx-credit">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
+        </section>
 
-      <fieldset id="grp-volume" class="group card">
-        <legend class="visually-hidden">Гучність</legend>
-        <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
-        <div class="vol-row">
-          <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
-          <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
-          <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
-          <button id="btn-mute" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Вимкнути звук" data-icon="volume"></button>
-        </div>
-      </fieldset>
-    </div>
+        <fieldset id="grp-input" class="group card">
+          <legend class="card-title">Вхід</legend>
+          <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
+        </fieldset>
 
-    <div class="col">
-      <fieldset id="grp-stations" class="group card">
-        <legend class="visually-hidden">Станції</legend>
-        <div class="card-head">
-          <h2 class="card-title">Станції <span id="st-count" class="muted num"></span></h2>
-          <button id="st-refresh" class="btn btn-ghost btn-icon" type="button" aria-label="Оновити список" data-icon="refresh"></button>
-        </div>
-        <input id="st-search" class="input" type="search" placeholder="Пошук станції" aria-label="Пошук станції" autocomplete="off" hidden>
-        <ul id="st-list" class="list" aria-label="Список станцій"></ul>
-        <p id="st-empty" class="hint" hidden></p>
-      </fieldset>
+        <fieldset id="grp-volume" class="group card">
+          <legend class="visually-hidden">Гучність</legend>
+          <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
+          <div class="vol-row">
+            <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
+            <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
+            <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
+          </div>
+          <button id="btn-mute" class="btn btn-mute" type="button" aria-pressed="false" data-icon="volume"><span>Без звуку</span></button>
+        </fieldset>
+      </div>
+
+      <!-- Праворуч (на телефоні — нижче): плеєр і станції — лише на вході WiFi Radio; на інших входах — картка-підказка -->
+      <div class="col">
+        <fieldset id="grp-player" class="group card hero">
+          <legend class="visually-hidden">Плеєр</legend>
+          <div class="hero-head">
+            <span id="badge" class="badge badge-muted">…</span>
+            <span id="input-name" class="muted"></span>
+          </div>
+          <div id="station-name" class="marquee hero-name"><span></span></div>
+          <div id="track" class="marquee hero-track"><span></span></div>
+          <div id="dial" class="dial" hidden>
+            <div class="dial-scale"><i id="dial-needle" class="dial-needle"></i></div>
+            <span id="dial-caption" class="muted dial-caption"></span>
+          </div>
+          <div class="transport">
+            <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
+            <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
+            <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
+          </div>
+        </fieldset>
+
+        <fieldset id="grp-stations" class="group card">
+          <legend class="visually-hidden">Станції</legend>
+          <div class="card-head">
+            <h2 class="card-title">Станції <span id="st-count" class="muted num"></span></h2>
+            <button id="st-refresh" class="btn btn-ghost btn-icon" type="button" aria-label="Оновити список" data-icon="refresh"></button>
+          </div>
+          <input id="st-search" class="input" type="search" placeholder="Пошук станції" aria-label="Пошук станції" autocomplete="off" hidden>
+          <ul id="st-list" class="list" aria-label="Список станцій"></ul>
+          <p id="st-empty" class="hint" hidden></p>
+        </fieldset>
+
+        <section id="card-hint" class="card card-hint" hidden>
+          <p id="player-hint" role="status"></p>
+        </section>
+      </div>
     </div>
   </div>
 </main>
@@ -92,4 +122,3 @@
 <script src="/js/home.js"></script>
 </body>
 </html>
-
