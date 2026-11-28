@@ -14,13 +14,13 @@
 #include <LovyanGFX.hpp>
 #include <stdint.h>
 
-// Розміри шрифта. Номінальна висота в пікселях — display_cfg::kFont*Px.
+// Розміри шрифта. Номінальна висота (yAdvance) у пікселях — display_cfg::kFont*Px.
+// [S2c3] Digits (великі цифри спливних вікон) прибрано: використань у src/ не було.
 enum class FontSize : uint8_t {
-    Large,  // [P35] рядок метаданих/статусу Radio, заголовок меню, назва входу
-    Small,  // статус-рядок, тембр
-    Tiny,   // підписи, дрібні позначки
-    Digits, // [Prompt 32] великі моноширинні цифри (лише 0-9 + - і пробіл), спливне вікно
-    XLarge, // [Prompt 35] назва станції на екрані Radio (той самий набір символів, що Large)
+    Large,  // заголовки, підписи
+    Small,  // дата, рядок треку, місто, підписи
+    Tiny,   // дрібні підписи й позначки
+    XLarge, // назва станції / входу, температура, відсоток OTA (той самий набір символів, що Large)
     Clock,  // [S2c0] час HH:MM основного екрана 320x240 (лише '0'-'9', ':' і '-')
 };
 
@@ -33,10 +33,12 @@ public:
     // Шрифт для setFont() поверх спрайту. Ніколи не nullptr.
     static const lgfx::IFont* font(FontSize size);
 
-    // Висота рядка шрифта, пікселів (0, якщо begin() не викликано).
+    // Висота рядка за LovyanGFX fontHeight(), пікселів (0, якщо begin() не викликано). Може
+    // відрізнятись від номінального yAdvance (display_cfg::kFont*Px): Clock 36 проти 56, XLarge 37 проти 36.
     static int32_t lineHeight(FontSize size);
 
     // Ширина рядка UTF-8 у пікселях для обраного шрифта (для marquee в ui/screens).
     // Потокобезпечна (внутрішній мʼютекс); малювання не потребує.
     static int32_t textWidth(const char* utf8, FontSize size);
 };
+

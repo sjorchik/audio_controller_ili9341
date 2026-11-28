@@ -23,10 +23,9 @@
 // LEDC API), а не внутрішній код бібліотеки з невідомим набором викликів LEDC.
 //
 // [D1] Буфер: 2 спрайти на всю панель 320×240 (double buffer, MASTER SPEC розділ 5) —
-// 2 × 320·240·2 = 307 200 Б, це ≈ 3.7 % від 8 МБ PSRAM. Екрани малюють лише у верхні
-// display_cfg::kLegacyViewportH рядків, і на панель виводяться ЛИШЕ вони (pushBuffer):
-// нижня смуга панелі очищується чорним один раз (begin() і при зміні орієнтації) і
-// далі не передається. Відсутність мерехтіння
+// 2 × 320·240·2 = 307 200 Б, це ≈ 3.7 % від 8 МБ PSRAM. [S2c3] Екрани малюють усі 240 рядків,
+// на панель іде весь кадр або (setPushBand) смуга рядків (pushBuffer). Панель чорниться один
+// раз у begin() і при зміні орієнтації. Відсутність мерехтіння
 // забезпечує сам принцип «кадр повністю малюється в спрайт поза екраном, потім
 // одним потоком іде на панель» — вона не залежить від кількості буферів.
 // Другий буфер потрібен для перекриття: із display_cfg::kUseDma = true кадр A
@@ -97,16 +96,6 @@ lgfx::LGFX_Sprite* const s_bufs[display_cfg::kBufferCount] = {&s_spr0, &s_spr1};
 
 static_assert(display_cfg::kBufferCount == 2, "double buffering expects exactly 2 buffers");
 
-// Скільки верхніх рядків спрайта малюється й виводиться на панель щокадру.
-// [S2c1] Звичайна робота: область екранів (kLegacyViewportH) або, коли екран просить
-// DisplayManager::setFullPanel(true), вся панель; у DISPLAY_DEMO завжди вся панель 320×240.
-#if DISPLAY_DEMO
-constexpr int16_t kLegacyDrawH = display_cfg::kPanelH;
-#else
-constexpr int16_t kLegacyDrawH = display_cfg::kLegacyViewportH;
-#endif
-static_assert(kLegacyDrawH > 0 && kLegacyDrawH <= display_cfg::kPanelH, "draw height must fit into the panel");
-
 // ---------------------------------------------------------------------------
 // Стан
 // ---------------------------------------------------------------------------
@@ -121,8 +110,6 @@ DisplayManager::FrameCallback volatile s_frameCb = nullptr;
 DisplayError s_error = DisplayError::NotStarted;
 
 // [S2c1] Лише display-задача (і begin() до старту задачі).
-int16_t s_drawH = kLegacyDrawH;      // скільки верхніх рядків малюється й виводиться
-bool s_clearBottomPending = false;   // стерти нижню смугу панелі при наступному виводі
 bool s_forceFullPush = false;        // наступний вивід — повний кадр (після повороту панелі)
 int16_t s_bandY = 0;                 // смуга часткової передачі для НАСТУПНОГО present()
 int16_t s_bandH = 0;                 // 0 = без смуги
@@ -180,9 +167,8 @@ bool applyRotation() {
         s_lcd.waitDMA();
     }
     s_lcd.setRotation(rotationFor(want));
-    // Після повороту «невикористана» смуга панелі стає іншою фізичною смугою: стара
-    // картинка в ній лишилась би сміттям. Чистимо всю панель; вміст області
-    // екранів зараз повторно виведе taskLoop.
+    // Після повороту старий вміст панелі лежить у перевернутому вигляді: чистимо всю панель;
+    // останній кадр зараз повторно виведе taskLoop.
     s_lcd.fillScreen(display_cfg::kColorBlack);
     s_flipApplied = want;
     s_forceFullPush = true;   // [S2c1] панель щойно очищено: смуга не підходить
@@ -208,20 +194,11 @@ int16_t pushBuffer(uint8_t idx, bool allowBand) {
     // Рядки спрайта йдуть підряд, тож рядок y — це зміщення y * kWidth від початку буфера.
     // Спрайт RGB565 зберігає байти вже в порядку шини, тому тип swap565_t.
     const auto* data = reinterpret_cast<const lgfx::swap565_t*>(spr->getBuffer());
-    const bool band = allowBand && s_bandH > 0 && !s_forceFullPush && !s_clearBottomPending &&
-                      s_bandY >= 0 && s_bandY + s_bandH <= s_drawH;
+    const bool band = allowBand && s_bandH > 0 && !s_forceFullPush &&
+                      s_bandY >= 0 && s_bandY + s_bandH <= display_cfg::kPanelH;
     const int16_t y0 = band ? s_bandY : static_cast<int16_t>(0);
-    const int16_t h  = band ? s_bandH : s_drawH;
+    const int16_t h  = band ? s_bandH : display_cfg::kPanelH;
     s_lcd.startWrite();
-    if (s_clearBottomPending) {
-        // Перехід «вся панель» -> «область екранів»: нижня смуга панелі ще містить старий кадр.
-        if (s_drawH < display_cfg::kPanelH) {
-            s_lcd.fillRect(0, s_drawH, display_cfg::kPanelW,
-                           static_cast<int16_t>(display_cfg::kPanelH - s_drawH),
-                           display_cfg::kColorBlack);
-        }
-        s_clearBottomPending = false;
-    }
     const auto* src = data + static_cast<size_t>(y0) * display_cfg::kWidth;
     if (display_cfg::kUseDma) {
         s_lcd.pushImageDMA(0, y0, display_cfg::kWidth, h, src);
@@ -253,7 +230,7 @@ void perfReport() {
                   kTag, static_cast<unsigned long>(p.frames), static_cast<unsigned long>(p.over), drawAvg,
                   static_cast<unsigned long>(p.drawMaxUs), static_cast<unsigned long>(p.fullN), fullAvg,
                   static_cast<unsigned long>(p.bandN), bandAvg, bandRows,
-                  static_cast<unsigned long>(p.pushMaxUs), static_cast<int>(s_drawH));
+                  static_cast<unsigned long>(p.pushMaxUs), static_cast<int>(display_cfg::kPanelH));
     p = PerfStats();
     p.lastLogMs = now;
 }
@@ -308,27 +285,18 @@ void drawDemoFrame() {
     DisplayManager::drawText("Ґрунт Їжачок Єдність", d::kTextX, d::kTitleY,
                              FontSize::Large, kColorYellow);
 
-    // Межа області екранів (kLegacyViewportH): подвійна жовта лінія по всій ширині.
-    DisplayManager::drawLine(0, kLegacyViewportH - 1, kPanelW - 1, kLegacyViewportH - 1,
-                             kColorYellow);
-    DisplayManager::drawLine(0, kLegacyViewportH, kPanelW - 1, kLegacyViewportH, kColorYellow);
-
-    // Параметри панелі, з якими зібрано прошивку.
-    char info[72];
-    snprintf(info, sizeof(info), "ILI9341 %dx%d rot=%u spi=%luMHz dma=%d inv=%d rgb=%d",
-             static_cast<int>(kPanelW), static_cast<int>(kPanelH),
-             static_cast<unsigned>(rotationFor(s_flipApplied)),
-             static_cast<unsigned long>(kSpiWriteHz / 1000000UL),
-             kUseDma ? 1 : 0, kInvert ? 1 : 0, kRgbOrder ? 1 : 0);
+    // Параметри панелі, з якими зібрано прошивку (два короткі рядки, щоб не обрізались справа).
+    // rot — застосований поворот; кадр перемальовується після зміни орієнтації (див. taskLoop).
+    char info[48];
+    snprintf(info, sizeof(info), "ILI9341 %dx%d rot=%u", static_cast<int>(kPanelW),
+             static_cast<int>(kPanelH), static_cast<unsigned>(rotationFor(s_flipApplied)));
     DisplayManager::drawText(info, d::kTextX, d::kInfoY, FontSize::Tiny, kColorGray);
 
-    char hint[48];
-    snprintf(hint, sizeof(hint), "yellow line: legacy viewport edge, y=%d",
-             static_cast<int>(kLegacyViewportH));
-    DisplayManager::drawText(hint, d::kTextX, d::kHintY, FontSize::Tiny, kColorYellow);
-
-    DisplayManager::drawText("below the line: unused area (black in normal mode)", d::kTextX,
-                             d::kBelowY, FontSize::Tiny, kColorGray);
+    char info2[48];
+    snprintf(info2, sizeof(info2), "spi=%luMHz dma=%d inv=%d rgb=%d",
+             static_cast<unsigned long>(kSpiWriteHz / 1000000UL), kUseDma ? 1 : 0, kInvert ? 1 : 0,
+             kRgbOrder ? 1 : 0);
+    DisplayManager::drawText(info2, d::kTextX, d::kInfo2Y, FontSize::Tiny, kColorGray);
 }
 #endif  // DISPLAY_DEMO
 
@@ -386,7 +354,7 @@ bool DisplayManager::begin() {
                       static_cast<int>(display_cfg::kPanelH));
         return false;
     }
-    // Уся панель 320×240 чорна ОДИН раз: нижню смугу далі не передаємо (див. pushBuffer).
+    // Уся панель 320×240 чорна до першого кадру.
     s_lcd.fillScreen(display_cfg::kColorBlack);
 
     // 5. Буфери кадру в PSRAM.
@@ -401,7 +369,7 @@ bool DisplayManager::begin() {
             releaseSprites();
             return false;
         }
-        spr->fillScreen(display_cfg::kColorBlack);  // нижня смуга спрайта чорна й не змінюється
+        spr->fillScreen(display_cfg::kColorBlack);
     }
     Serial.printf("%s buffers: %u x %ux%u RGB565 in PSRAM (%u bytes used)\n", kTag,
                   static_cast<unsigned>(display_cfg::kBufferCount),
@@ -472,7 +440,14 @@ void DisplayManager::taskLoop() {
         if (drawn) {
             present();
         } else if (rotated) {
+#if DISPLAY_DEMO
+            // [S2c3] Тестовий кадр показує поворот: після зміни орієнтації малюємо його заново
+            // (інакше лишався б «rot=» до застосування орієнтації з Settings).
+            drawDemoFrame();
+            present();
+#else
             pushBuffer((s_back ^ 1u) & 1u, false);   // [S2c1] повний кадр
+#endif
         }
 #if DISPLAY_PERF
         if (drawn || rotated) {
@@ -542,26 +517,9 @@ int16_t DisplayManager::height() {
     return display_cfg::kHeight;
 }
 
-// [S2c1] Висота виводу: 170 рядків (область екранів) або вся панель. Лише display-задача.
-void DisplayManager::setFullPanel(bool full) {
-#if !DISPLAY_DEMO
-    const int16_t want = full ? display_cfg::kPanelH : display_cfg::kLegacyViewportH;
-    if (want == s_drawH) return;
-    if (want < s_drawH) s_clearBottomPending = true;   // нижню смугу панелі треба стерти
-    s_drawH = want;
-    s_bandH = 0;                                       // смуга з попередньої висоти недійсна
-#else
-    (void)full;
-#endif
-}
-
-bool DisplayManager::isFullPanel() {
-    return s_drawH == display_cfg::kPanelH;
-}
-
-// [S2c1] Смуга для наступного present(); поза межами виведеного — ігнорується (повний кадр).
+// [S2c1] Смуга для наступного present(); поза межами панелі — ігнорується (повний кадр).
 void DisplayManager::setPushBand(int16_t y, int16_t h) {
-    if (h <= 0 || y < 0 || y + h > s_drawH) {
+    if (h <= 0 || y < 0 || y + h > display_cfg::kPanelH) {
         s_bandH = 0;
         return;
     }
@@ -575,8 +533,7 @@ void DisplayManager::setPushBand(int16_t y, int16_t h) {
 
 void DisplayManager::fillScreen(uint16_t color) {
     if (!s_ready) return;
-    // Лише область, що виводиться на панель (s_drawH рядків: 170 або, у режимі setFullPanel(true), 240).
-    backBuffer().fillRect(0, 0, display_cfg::kWidth, s_drawH, color);
+    backBuffer().fillRect(0, 0, display_cfg::kWidth, display_cfg::kHeight, color);
 }
 
 void DisplayManager::fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
@@ -638,7 +595,7 @@ void DisplayManager::present() {
     {
         const uint32_t d = micros() - tPush0;
         if (d > s_perf.pushMaxUs) s_perf.pushMaxUs = d;
-        if (rows < s_drawH) {
+        if (rows < display_cfg::kPanelH) {
             s_perf.bandN++;
             s_perf.bandUs += d;
             s_perf.bandRows += static_cast<uint32_t>(rows);
