@@ -823,10 +823,50 @@ void drawMain(const AppStateData& s, int vuLitL, int vuLitR, int peakL, int peak
     if (s.mute) D::drawIcon(IconId::Mute, ml::kVolMuteIconX, ml::kVolMuteIconY, c::kColorAccent);
 }
 
+// [L1] Збережений зсув вікна списку станцій (перший видимий індекс). Раніше «first» рахувався з індексу вибору
+// («вибраний рядок завжди внизу»), тому при русі ВГОРУ курсор лишався на нижньому рядку, а список зсувався.
+// Тепер: sel змінюється; якщо sel < first -> first = sel; якщо sel > first + rows - 1 -> first = sel - rows + 1;
+// інакше first не змінюється. Початок (перший кадр після відкриття): як було — вибір видно, «прилипає» до низу.
+// Скидається в listWindowReset() на кожному кадрі, де список НЕ на екрані. Лише візуальний стан (не AppStateData).
+bool s_listFirstValid = false;
+uint16_t s_listFirst = 0;
+
+void listWindowReset() {
+    s_listFirstValid = false;
+}
+
+uint16_t listWindowFirst(uint16_t selIn, size_t count, uint8_t rows) {
+    if (count <= rows) {            // список коротший за вікно: прокрутки немає
+        s_listFirst = 0;
+        s_listFirstValid = true;
+        return 0;
+    }
+    const int cnt = static_cast<int>(count);
+    const int r = static_cast<int>(rows);
+    const int sel = (selIn >= count) ? (cnt - 1) : static_cast<int>(selIn);   // список міг скоротитись
+    const int maxFirst = cnt - r;
+    int first;
+    if (!s_listFirstValid) {
+        first = (sel >= r) ? (sel - r + 1) : 0;
+    } else {
+        first = static_cast<int>(s_listFirst);
+        if (first > maxFirst) first = maxFirst;
+        if (first < 0) first = 0;
+        if (sel < first) {
+            first = sel;
+        } else if (sel > first + r - 1) {
+            first = sel - r + 1;
+        }
+    }
+    s_listFirst = static_cast<uint16_t>(first);
+    s_listFirstValid = true;
+    return s_listFirst;
+}
+
 // [S2c2b] Список станцій на ВСЮ панель 320×240 (DisplayManager::setFullPanel(true), див. frame()): шапка-смуга
 // «Станції» (стиль екрана EQ + Balance), 8 рядків, виділений рядок кольором, позначка станції, що грає зараз
-// (смужка ліворуч; лише коли активне радіо). Прокрутка — як раніше: вибраний рядок «прилипає» до нижнього,
-// коли індекс вибору виходить за kRows. Довга назва обрізається fitText() з "...". Усі числа — station_list_cfg.
+// (смужка ліворуч; лише коли активне радіо). [L1] Прокрутка: збережений зсув вікна (listWindowFirst()) — курсор
+// їде по видимих рядках, вікно зсувається лише на краю. Довга назва обрізається fitText() з "...". Усі числа — station_list_cfg.
 void drawStationList(const AppStateData& s) {
     D::fillRect(0, 0, slc::kPanelW, slc::kHeaderH, slc::kColorHeaderBg);
     D::drawText(slc::kTitleText, slc::kHeaderPadX, slc::kHeaderTitleY, FontSize::Small, slc::kColorHeaderTitle);
@@ -842,7 +882,7 @@ void drawStationList(const AppStateData& s) {
 
     const int32_t maxW = slc::kPanelW - slc::kTextX - slc::kTextRightPad;
     const uint16_t sel = s.menuSelection;
-    const uint16_t first = (sel >= slc::kRows) ? static_cast<uint16_t>(sel - slc::kRows + 1) : 0;
+    const uint16_t first = listWindowFirst(sel, count, slc::kRows);   // [L1] було: sel >= kRows ? sel - kRows + 1 : 0
     const bool radioActive = (s.inputIndex == slc::kRadioInputIndex);
     Station st;
     char text[sizeof(Station::name) + 8];
@@ -1242,6 +1282,8 @@ bool frame() {
         case Mode::OtaUpdate:     drawOtaUpdate(s);              break;   // [Prompt 16]
         default:                  drawPlaceholder("?");          break;
     }
+    // [L1] Список станцій не на екрані — наступне відкриття почнеться з початкового положення вікна.
+    if (!(s.mode == Mode::Menu && s.menuContext == MenuContext::StationList)) listWindowReset();
     // [S2c1] Змінились лише VU / marquee: передати тільки їхні рядки (буфер перемальовано повністю).
     if (mainScreen && ml::kPartialPush && !full && rowMax > rowMin) {
         D::setPushBand(static_cast<int16_t>(rowMin), static_cast<int16_t>(rowMax - rowMin));

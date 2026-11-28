@@ -54,6 +54,10 @@ constexpr int16_t kMarkDy = (kRowH - kMarkH) / 2;
 // Радіо — логічний вхід 0 (специфікація, розділ 3): позначку показуємо лише коли активне радіо.
 constexpr uint8_t kRadioInputIndex = 0;
 
+// [L1] Автозакриття списку: бездіяльність, мс (як eq_screen_cfg::kTimeoutMs). Читає лише AppController.
+constexpr uint32_t kTimeoutMs = 10000;
+static_assert(kTimeoutMs >= 1000, "timeout is too short to use the station list");
+
 // --- Кольори ---
 constexpr uint16_t kColorBg          = ml::kColorBg;
 constexpr uint16_t kColorHeaderBg    = ml::kColorStatusBg;
