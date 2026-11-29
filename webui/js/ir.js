@@ -1,5 +1,5 @@
 'use strict';
-/* Сторінка «Пульт» (Prompt 22; P51b: українські підписи, лише навчальні дії, назви входів). Залежить від common.js і nav.js.
+/* Сторінка «Пульт» (Prompt 22; P51b: українські підписи, лише навчальні дії, назви входів; W4b: групи — картки-списки `.card-flush` + `ul.rows`). Залежить від common.js і nav.js.
    Навчання виконує пристрій (режим IrLearn); сторінка ініціює його й опитує /api/ir/learn/status.
    Таймаути навчання (Waiting / Conflict) на пристрої є: статус Timeout лишається, доки не буде cancel / нове навчання. */
 (() => {
@@ -77,7 +77,7 @@
     rows = []; secs = [];
     by.forEach(({ t, a: list }) => {
       if (!list.length) return;
-      const ul = el('ul', { class: 'station-list' });
+      const ul = el('ul', { class: 'station-list rows' });
       const items = [];
       list.forEach((a) => {
         const n = info(a.action).n;
@@ -96,8 +96,9 @@
         ul.append(li); items.push(li); rows.push({ li, a });
       });
       const done = list.filter((a) => a.learned).length;
-      const sec = el('section', { class: 'card' },
-        el('div', { class: 'card-head' }, el('h2', { class: 'card-title' }, t), el('span', { class: 'muted num' }, done + ' з ' + list.length)), ul);
+      const sec = el('section', { class: 'card card-flush' },
+        el('div', { class: 'card-pad' },
+          el('div', { class: 'card-head' }, el('h2', { class: 'card-title' }, t), el('span', { class: 'muted num' }, done + ' з ' + list.length))), ul);
       secs.push({ sec, items });
     });
     ui.groups.replaceChildren(...secs.map((s) => s.sec));

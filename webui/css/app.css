@@ -402,3 +402,13 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .rows .btn-icon[data-act="del"]:hover{color:var(--err);border-color:var(--err)}
 .rows .btn-icon:disabled:hover{border-color:transparent}
 .rows .btn-icon[data-act="del"]:disabled:hover{color:var(--muted)}
+
+/* --- «Пульт» і «Система» (W4b). Лише додавання; токени W1. --- */
+.rows .btn-icon[data-act="clear"]:hover{color:var(--err);border-color:var(--err)}
+.rows .btn-icon[data-act="clear"]:disabled:hover{color:var(--muted);border-color:transparent}
+.btn-danger-outline{background:transparent;border-color:var(--err);color:var(--err)}
+.btn-danger-outline:hover{border-color:var(--err);background:var(--surface-2)}
+.card-flush>.table-wrap{border-top:1px solid var(--line)}
+.card-flush .kv td:first-child{padding-left:var(--sp-4)}
+.card-flush .kv td:last-child{padding-right:var(--sp-4)}
+@media (max-width:599px){.danger-zone .station-actions .btn{width:100%}}
