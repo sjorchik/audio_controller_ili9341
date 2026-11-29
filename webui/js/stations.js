@@ -5,7 +5,7 @@
   const g = (id) => document.getElementById(id);
   const ui = {
     wifi: g('wifi'), grp: g('grp'), count: g('count'), fullHint: g('full-hint'), search: g('search'),
-    list: g('list'), empty: g('empty'), emptyText: g('empty-text'), emptyActions: g('empty-actions'),
+    list: g('list'), listCard: g('list-card'), empty: g('empty'), emptyText: g('empty-text'), emptyActions: g('empty-actions'),
     file: g('file'), exp: g('btn-export'),
   };
   const addBtns = [...document.querySelectorAll('[data-act="add"]')];
@@ -72,6 +72,7 @@
       actions = true;
     } else if (shown === 0) text = 'Нічого не знайдено.';
     ui.empty.hidden = text === null;
+    ui.listCard.hidden = shown === 0;          // W4a: картка списку без рядків не показується
     ui.emptyActions.hidden = !actions;
     if (text !== null) setText(ui.emptyText, text);
   }

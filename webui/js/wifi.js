@@ -5,7 +5,7 @@
 (() => {
   const g = (id) => document.getElementById(id);
   const ui = {
-    wifi: g('wifi'), grp: g('grp'), rows: g('cur-rows'), count: g('count'), nets: g('nets'), empty: g('nets-empty'),
+    wifi: g('wifi'), grp: g('grp'), badge: g('cur-badge'), rows: g('cur-rows'), count: g('count'), nets: g('nets'), empty: g('nets-empty'),
     full: g('full-hint'), add: g('btn-add'), scanBtn: g('btn-scan'), scanText: g('scan-text'), found: g('scan-list'),
   };
   const CTRL = /[\u0000-\u001f\u007f]/;
@@ -31,7 +31,7 @@
 
   /* ---------- Поточне зʼєднання ---------- */
   const cur = {};
-  [['state', 'Стан'], ['ssid', 'Мережа'], ['ip', 'IP-адреса'], ['sig', 'Сигнал'], ['ch', 'Канал']].forEach(([k, label]) => {
+  [['ssid', 'Мережа'], ['ip', 'IP-адреса'], ['sig', 'Сигнал'], ['ch', 'Канал']].forEach(([k, label]) => {
     cur[k] = el('td');
     ui.rows.append(el('tr', null, el('td', { class: 'muted' }, label), cur[k]));
   });
@@ -40,7 +40,13 @@
 
   function renderCur() {
     const d = data, on = !!(d && d.connected);
-    setText(cur.state, d ? STATE[d.state] || d.state : '—');
+    /* W4a: стан — бейдж у шапці картки */
+    ui.badge.hidden = !d;
+    if (d) {
+      setText(ui.badge, STATE[d.state] || d.state);
+      ui.badge.className = 'badge' + (d.state === 'Connected' ? ' badge-ok' :
+        d.state === 'Connecting' || d.state === 'ApMode' || d.state === 'ApClientConnected' ? ' badge-warn' : '');
+    }
     setText(cur.ssid, (d && d.ssid) || '—');
     setText(cur.ip, (d && d.ip) || '—');
     setText(cur.ch, on && d.channel ? String(d.channel) : '—');

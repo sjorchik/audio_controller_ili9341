@@ -382,3 +382,23 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .wx-cand .station-main{align-items:center}
 .wx-del{margin-top:var(--sp-4)}
 .wx-note{margin-top:var(--sp-3)}
+
+/* --- «Станції» і «Wi-Fi» (W4a): список рядками всередині картки. Лише додавання; токени W1.
+   .rows — модифікатор ul.station-list; інші сторінки (.station-list без .rows) не зачеплені. --- */
+.card-flush{padding:0;overflow:hidden}
+.card-pad{padding:var(--sp-4)}
+.card-pad>*+*{margin-top:var(--sp-3)}
+.card-pad>.card-head{margin-bottom:0}
+.card-pad .hint:empty{display:none}
+.rows{gap:0}
+.rows:empty{display:none}
+.rows>.station{border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:var(--sp-3) var(--sp-4)}
+.rows>.station:first-child{border-top:0}
+.card-pad+.rows,.rows+.card-pad{border-top:1px solid var(--line)}
+.rows>.station[aria-current="true"]{background:var(--selected);box-shadow:inset 3px 0 0 var(--accent)}
+.rows .btn-icon{background:transparent;border-color:transparent;color:var(--muted)}
+.rows .btn-icon:hover{color:var(--text);border-color:var(--line)}
+.rows .btn-icon[data-act="play"]{color:var(--accent)}
+.rows .btn-icon[data-act="del"]:hover{color:var(--err);border-color:var(--err)}
+.rows .btn-icon:disabled:hover{border-color:transparent}
+.rows .btn-icon[data-act="del"]:disabled:hover{color:var(--muted)}
