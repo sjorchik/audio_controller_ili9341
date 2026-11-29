@@ -9,6 +9,7 @@
   const g = (id) => document.getElementById(id);
   const ui = {
     wifi: g('wifi'), grp: g('grp'), tabs: g('tabs'), scope: g('scope'), reset: g('btn-reset-input'),
+    eqTitle: g('eq-title'), balTitle: g('bal-title'),
     eqPanels: g('eq-panels'), eqCount: g('eq-count'), eqErr: g('eq-err'), balPanels: g('bal-panels'), balNote: g('bal-note'), balErr: g('bal-err'),
   };
   const INPUTS = CONFIG.inputCount;
@@ -17,6 +18,10 @@
   let selected = null;       // вхід, чий профіль редагується (НЕ обовʼязково активний на пристрої)
   let tabsSig = '';
   let resetBusy = false;
+  let activeCol = null;       // W2: стовпчик смуги, яку зараз тягнуть (підсвічується акцентом)
+  ['pointerup', 'pointercancel'].forEach((ev) => window.addEventListener(ev, () => {
+    if (activeCol) { activeCol.classList.remove('is-active'); activeCol = null; }
+  }));
   // Кеш профілів: eq = {gainsDb, freqHz, minDb, maxDb, stepDb}, bal = число; null = ще не прочитано
   const prof = Array.from({ length: INPUTS }, () => ({ eq: null, bal: null }));
   const panels = [];
@@ -62,14 +67,14 @@
   // Стовпчик однієї смуги EQ (зверху вниз: значення, «+», повзунок, «−», «0», частота).
   // Кількість стовпчиків залежить від відповіді /api/eq (syncRows), а не від константи.
   function buildRow(i, b) {
-    const input = el('input', { class: 'slider slider-c eqv-input', type: 'range', min: CONFIG.eqMinDb, max: CONFIG.eqMaxDb,
+    const input = el('input', { class: 'slider eqv-input', type: 'range', min: CONFIG.eqMinDb, max: CONFIG.eqMaxDb,
       step: CONFIG.eqStepDb, value: 0, 'aria-label': 'Смуга ' + (b + 1), 'aria-orientation': 'vertical' });
     const fLong = el('span', { class: 'eqv-f eqv-f-long', 'aria-hidden': 'true' }, 'Смуга ' + (b + 1));
     const fShort = el('span', { class: 'eqv-f eqv-f-short', 'aria-hidden': 'true' }, String(b + 1));
     const val = el('output', { class: 'param-val num eqv-val', 'aria-hidden': 'true' }, fmtSigned(0));
     const r = { b, input, fLong, fShort, val };
     // Значення на екрані без одиниці («+8»), для скрінрідерів — «+8 дБ»
-    const showVal = (v) => { setText(val, fmtSigned(v)); setAttr(input, 'aria-valuetext', fmtDb(v)); };
+    const showVal = (v) => { setText(val, fmtSigned(v)); setAttr(val, 'data-zero', v === 0); setAttr(input, 'aria-valuetext', fmtDb(v)); };
     r.show = showVal;
     r.ctl = createSlider(input, {
       send: async (v) => { applyEq(i, await api.setEq({ band: b, gainDb: v }, i)); },
@@ -92,6 +97,10 @@
       r.minus,
       r.zero,
       el('div', { class: 'eqv-freq' }, fLong, fShort));
+    input.addEventListener('pointerdown', () => {
+      if (activeCol) activeCol.classList.remove('is-active');
+      activeCol = r.row; activeCol.classList.add('is-active');
+    });
     return r;
   }
   // Шкала зліва (+max / 0 / −min); показується лише на широких екранах (CSS).
@@ -108,7 +117,7 @@
     eq.rows.forEach((r) => r.ctl.release());
     eq.rows = Array.from({ length: n }, (_, b) => buildRow(i, b));
     eq.scale = buildScale();
-    const grid = el('div', { class: 'eqv', style: '--eqv-n:' + n }, eq.scale.node, ...eq.rows.map((r) => r.row));
+    const grid = eq.grid = el('div', { class: 'eqv', style: '--eqv-n:' + n }, eq.scale.node, ...eq.rows.map((r) => r.row));
     eq.set.replaceChildren(eq.legend, el('div', { class: 'eqv-scale-wrap eqv-scroll' }, grid));
   }
   // Підписи шкали: угорі +maxDb, внизу minDb, «0» на своєму місці між ними.
@@ -118,6 +127,8 @@
     setText(eq.scale.min, fmtSigned(d.minDb));
     const frac = d.maxDb / (d.maxDb - d.minDb);          // частка висоти від верху до нуля
     eq.scale.zero.hidden = !(frac > 0.1 && frac < 0.9);
+    eq.grid.style.setProperty('--z', frac.toFixed(4));    // позиція лінії «0 дБ» у кожному .eqv-track
+    eq.grid.classList.toggle('no-zero', !(frac >= 0 && frac <= 1));
     setAttr(eq.scale.zero, 'style', '--z:' + frac.toFixed(4));
   }
 
@@ -131,7 +142,7 @@
     const balSet = el('fieldset', { class: 'group', disabled: true }, balLegend);
     const balInput = el('input', { class: 'slider slider-c', type: 'range', min: CONFIG.balanceMinDb, max: CONFIG.balanceMaxDb,
       step: CONFIG.balanceStepDb, value: CONFIG.balanceNeutralDb, 'aria-label': 'Баланс' });
-    const balVal = el('output', { class: 'param-val num' }, fmtDb(CONFIG.balanceNeutralDb));
+    const balVal = el('output', { class: 'param-val num bal-val' }, fmtDb(CONFIG.balanceNeutralDb));
     const bal = { input: balInput, val: balVal, fs: balSet, legend: balLegend };
     bal.ctl = createSlider(balInput, {
       send: async (v) => { applyBal(i, await api.setBalance(v, i)); },
@@ -145,17 +156,18 @@
     };
     const bStep = () => Number(balInput.step) || 1;
     balSet.append(el('div', { class: 'param' },
-      el('div', { class: 'param-head' }, el('span', null, 'Баланс'), balVal),
+      el('div', { class: 'param-head' }, el('span', { class: 'hint' }, '«+» — вправо'), balVal),
       el('div', { class: 'param-row' },
         iconBtn('minus', 'Баланс: вліво', () => bal.set(Number(balInput.value) - bStep())),
         el('div', { class: 'bal-wrap' }, balInput,
           el('div', { class: 'bal-scale', 'aria-hidden': 'true' }, el('span', null, 'Л'), el('span', null, '0'), el('span', null, 'П'))),
-        iconBtn('plus', 'Баланс: вправо', () => bal.set(Number(balInput.value) + bStep())),
-        el('button', { class: 'btn btn-zero', type: 'button', 'aria-label': 'Скинути баланс', onclick: () => bal.set(CONFIG.balanceNeutralDb) }, '0'))));
+        iconBtn('plus', 'Баланс: вправо', () => bal.set(Number(balInput.value) + bStep()))),
+      el('div', { class: 'bal-actions' },
+        el('button', { class: 'btn', type: 'button', 'aria-label': 'Баланс: по центру', onclick: () => bal.set(CONFIG.balanceNeutralDb) }, 'По центру'))));
     const balBox = el('div', { class: 'in-panel', hidden: true }, balSet);
     ui.balPanels.append(balBox);
 
-    return { eq: { box: eqBox, fs: eqSet, set: eqSet, legend: eqLegend, rows: [], scale: null }, bal: Object.assign(bal, { box: balBox }) };
+    return { eq: { box: eqBox, fs: eqSet, set: eqSet, legend: eqLegend, rows: [], scale: null, grid: null }, bal: Object.assign(bal, { box: balBox }) };
   }
   for (let i = 0; i < INPUTS; i++) panels.push(buildPanel(i));
 
@@ -300,6 +312,8 @@
     });
 
     const sel = selected, name = nameOf(sel);
+    setText(ui.eqTitle, 'Еквалайзер · ' + name);
+    setText(ui.balTitle, 'Баланс · ' + name);
     setText(ui.eqCount, prof[sel].eq ? bandsText(prof[sel].eq.gainsDb.length) + ' · дБ' : '');
     setText(ui.scope, sel === st.input
       ? 'Зараз грає цей вхід: зміни чути одразу. Значення зберігаються в профілі входу «' + name + '».'

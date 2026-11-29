@@ -260,7 +260,6 @@ fieldset.group.is-busy[disabled]{opacity:.75;cursor:progress}
 .seg button[data-active="true"]::after{content:"";display:inline-block;width:8px;height:8px;margin-left:var(--sp-2);border-radius:50%;background:currentColor;vertical-align:middle}
 .in-panel>fieldset.group{border:0;padding:0;margin:0}
 fieldset.group-bare{border:0;padding:0;margin:0}
-#tabs.seg button{flex:1 1 30%}
 .bal-wrap{flex:1;min-width:0;display:flex;flex-direction:column}
 .bal-wrap .slider{flex:none;width:100%}
 .bal-scale{display:flex;justify-content:space-between;padding:0 var(--sp-2);font-size:.8rem;color:var(--muted)}
@@ -270,10 +269,10 @@ fieldset.group-bare{border:0;padding:0;margin:0}
    Вертикальність — поворотом input[type=range] на -90° усередині блоку фіксованої висоти (працює однаково в Chrome / Firefox / Safari;
    writing-mode для range у Safari не підтримується). Вгору = більше. --- */
 .audio-stack{display:grid;gap:var(--sp-4)}
-.eq-vert{--eqv-h:220px;--eqv-w:36px;--eqv-pad:14px;--eqv-vh:22px;--eqv-fh:20px;
+.eq-vert{--eqv-h:220px;--eqv-w:36px;--eqv-pad:14px;--eqv-vh:22px;--eqv-fh:20px;--eqv-gap:2px;
   --eqv-rows:var(--eqv-vh) 36px var(--eqv-h) 36px 36px var(--eqv-fh)}
 .eqv-scroll{overflow-x:auto;overflow-y:hidden;margin:0 -2px;padding:4px 2px}
-.eqv{display:grid;grid-template-columns:repeat(var(--eqv-n,10),minmax(28px,1fr));gap:2px}
+.eqv{display:grid;grid-template-columns:repeat(var(--eqv-n,10),minmax(28px,1fr));gap:var(--eqv-gap)}
 .eqv-col{display:grid;grid-template-rows:var(--eqv-rows);row-gap:var(--sp-1);min-width:0}
 .eqv-track{position:relative;width:100%;height:var(--eqv-h)}
 .eq-vert .eqv-input{position:absolute;left:50%;top:50%;flex:none;margin:0;width:var(--eqv-h);height:var(--eqv-w);
@@ -290,8 +289,8 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .eqv-s-min{top:calc(100% - var(--eqv-pad))}
 .eqv-s-zero{top:calc(var(--eqv-pad) + (100% - 2 * var(--eqv-pad)) * var(--z,.5))}
 @media (min-width:640px){
-  .eq-vert{--eqv-w:36px}
-  .eqv{grid-template-columns:2.8em repeat(var(--eqv-n,10),minmax(32px,1fr));gap:var(--sp-2)}
+  .eq-vert{--eqv-w:36px;--eqv-gap:var(--sp-2)}
+  .eqv{grid-template-columns:2.8em repeat(var(--eqv-n,10),minmax(32px,1fr))}
   .eqv-scale{display:grid}
   .eqv-val{font-size:.9rem}
   .eqv-freq{font-size:.8rem}
@@ -303,6 +302,22 @@ fieldset.group-bare{border:0;padding:0;margin:0}
   .eq-card{padding:var(--sp-3) var(--sp-2)}
   .eq-card .card-head,.eq-card #eq-err{padding:0 var(--sp-2)}
 }
+
+/* --- «Аудіо» (W2): лінія «0 дБ», активна смуга, баланс. Лише додавання; токени W1. --- */
+.audio-actions{display:flex;justify-content:flex-end;margin-top:var(--sp-3)}
+.eqv-col{border-radius:var(--r-s)}
+.eqv-col.is-active{background:var(--surface-2)}
+.eqv-col:has(.eqv-input:focus-visible){background:var(--surface-2)}
+.eqv-track::before{content:"";position:absolute;left:calc(var(--eqv-gap) / -2);right:calc(var(--eqv-gap) / -2);height:1px;
+  top:calc(var(--eqv-pad) + (100% - 2 * var(--eqv-pad)) * var(--z,.5));background:var(--dim);pointer-events:none}
+.eqv.no-zero .eqv-track::before{display:none}
+.eq-vert .eqv-input:focus-visible{outline-offset:-4px}
+.eqv-val[data-zero="true"],.eqv-freq{color:var(--muted)}
+.eqv-col.is-active .eqv-val,.eqv-col.is-active .eqv-freq{color:var(--accent)}
+.eqv-col:has(.eqv-input:focus-visible) .eqv-val,.eqv-col:has(.eqv-input:focus-visible) .eqv-freq{color:var(--accent)}
+.eqv-col.is-active .eqv-val{font-weight:650}
+.bal-val{font-size:var(--fs-l)}
+.bal-actions{display:flex;justify-content:flex-end;margin-top:var(--sp-3)}
 
 /* --- Пульт (Prompt 22): рядки дій — це .station*, тут лише панель навчання --- */
 .ir-learn{border-color:var(--accent);margin-bottom:var(--sp-3)}

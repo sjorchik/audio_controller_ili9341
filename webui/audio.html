@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#14171c">
 <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -32,9 +32,9 @@
       <div class="card-head">
         <h2 class="card-title">Вхід для редагування</h2>
       </div>
-      <div id="tabs" class="seg" role="radiogroup" aria-label="Вхід для редагування"></div>
+      <div id="tabs" class="seg chips" role="radiogroup" aria-label="Вхід для редагування"></div>
       <p id="scope" class="hint"></p>
-      <div class="toolbar param-actions">
+      <div class="audio-actions">
         <button id="btn-reset-input" class="btn" type="button"><span data-icon="reset"></span>Скинути вхід</button>
       </div>
     </section>
@@ -42,7 +42,7 @@
     <div class="audio-stack">
       <section class="card eq-card">
         <div class="card-head">
-          <h2 class="card-title">Еквалайзер</h2>
+          <h2 id="eq-title" class="card-title">Еквалайзер</h2>
           <span id="eq-count" class="hint"></span>
         </div>
         <div id="eq-panels" class="eq-vert"></div>
@@ -51,8 +51,7 @@
 
       <section class="card">
         <div class="card-head">
-          <h2 class="card-title">Баланс</h2>
-          <span class="hint">«+» — вправо</span>
+          <h2 id="bal-title" class="card-title">Баланс</h2>
         </div>
         <div id="bal-panels"></div>
         <p id="bal-note" class="hint" hidden></p>
