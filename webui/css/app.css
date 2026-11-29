@@ -367,3 +367,18 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .in-row .param-val{flex:none;min-width:4.8em;text-align:right}
 .in-row .btn-zero{flex:none}
 .in-row>.hint{margin-top:var(--sp-1)}
+
+/* --- Налаштування → «Погода й місто» (W3). Лише додавання; токени W1. --- */
+.page>fieldset.group+fieldset.group{margin-top:var(--sp-3)}
+#city{scroll-margin-top:calc(var(--tap) * 2 + var(--sp-2))}
+#city:target{border-color:var(--accent)}
+.wx-set-now{display:grid;gap:var(--sp-1);margin-bottom:var(--sp-4)}
+.wx-set-city{font-weight:650;overflow-wrap:anywhere}
+.wx-set-stat{color:var(--muted);font-size:var(--fs-s)}
+.wx-set-stat.is-err{color:var(--warn)}
+.spinner-s{display:inline-block;flex:none;width:18px;height:18px;border-width:2px}
+.wx-msg{margin-top:var(--sp-3)}
+.wx-cand{margin-top:var(--sp-2)}
+.wx-cand .station-main{align-items:center}
+.wx-del{margin-top:var(--sp-4)}
+.wx-note{margin-top:var(--sp-3)}

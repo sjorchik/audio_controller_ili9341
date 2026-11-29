@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#14171c">
 <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
 <main class="page">
   <div id="banners" class="banners"></div>
 
-  <fieldset id="grp" class="group stack" disabled>
+  <fieldset id="grp" class="group group-bare stack" disabled>
     <legend class="visually-hidden">Налаштування пристрою</legend>
 
     <section class="card">
@@ -75,6 +75,45 @@
       <div class="card-head"><h2 class="card-title">Wi-Fi</h2></div>
       <div class="table-wrap"><table class="table kv"><tbody id="wifi-rows"></tbody></table></div>
       <p class="hint">Збережені мережі, сканування та пріоритет — на сторінці <a href="/wifi.html">Wi-Fi</a>. Повне скидання — <a href="/system.html">Система → Скинути Wi-Fi</a>.</p>
+    </section>
+  </fieldset>
+
+  <fieldset id="wx-grp" class="group group-bare" disabled>
+    <legend class="visually-hidden">Погода й місто</legend>
+
+    <section id="city" class="card">
+      <div class="card-head">
+        <h2 class="card-title">Погода й місто</h2>
+        <button id="wx-refresh" class="btn btn-ghost btn-icon" type="button" data-icon="refresh" aria-label="Оновити стан погоди" title="Оновити стан"></button>
+      </div>
+
+      <div class="wx-set-now">
+        <p id="wx-city" class="wx-set-city">Завантаження…</p>
+        <p id="wx-coords" class="hint num" hidden></p>
+        <p id="wx-stat" class="wx-set-stat" role="status"></p>
+      </div>
+
+      <form id="wx-form" class="form" novalidate>
+        <div class="field">
+          <label for="wx-q">Знайти місто</label>
+          <input id="wx-q" class="input" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search" placeholder="Наприклад: Харків або Kharkiv">
+          <small id="wx-q-cnt" class="hint num"></small>
+          <div id="wx-q-err" class="field-error" role="alert" hidden></div>
+        </div>
+        <div class="row-flex">
+          <button id="wx-find" class="btn btn-primary" type="submit">Знайти</button>
+          <span id="wx-busy" class="row-flex hint" role="status" hidden><i class="spinner spinner-s" aria-hidden="true"></i>Шукаю…</span>
+        </div>
+      </form>
+
+      <p id="wx-msg" class="hint wx-msg" role="status" hidden></p>
+      <p id="wx-pick" class="hint wx-msg" hidden>Оберіть місто зі списку:</p>
+      <ul id="wx-list" class="station-list wx-cand" hidden></ul>
+
+      <button id="wx-del" class="btn wx-del" type="button" data-icon="trash" hidden>Видалити місто</button>
+
+      <p class="hint wx-note">Погода показується на «Головній». Дані оновлюються автоматично приблизно раз на 15 хвилин; потрібні Wi-Fi і синхронізований час.</p>
+      <p class="wx-credit wx-note">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
     </section>
   </fieldset>
 </main>

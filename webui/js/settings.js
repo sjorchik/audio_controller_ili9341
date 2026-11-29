@@ -4,13 +4,16 @@
    displayFlipped — окремі POST /api/settings (P51a: тип процесора й тембр прибрано).
    Блок «Входи» (V3): у кожному рядку — галочка активації входу (POST /api/inputs) і повзунок чутливості VU
    (GET / POST /api/vu, web_api.md §15). Блок Wi-Fi — короткий підсумок поточної мережі; керування мережами —
-   сторінка «Wi-Fi» (Prompt 29b). */
+   сторінка «Wi-Fi» (Prompt 29b).
+   Картка «Погода й місто» (W3; web_api.md §17): стан GET /api/weather читається один раз (при відкритті, після вибору / видалення,
+   за кнопкою «Оновити»), пошук міста — POST /api/weather/search + опитування GET /api/weather/search лише під час пошуку. */
 (() => {
   const g = (id) => document.getElementById(id);
   const ui = {
     wifi: g('wifi'), grp: g('grp'), names: g('names'), btnNames: g('btn-names'),
     bright: g('bright'), brightOut: g('bright-out'), flip: g('flip'), wifiRows: g('wifi-rows'),
     inputsList: g('inputs-list'), inputsLoad: g('inputs-load'),
+    wxGrp: g('wx-grp'),
   };
   const CTRL = /[\u0000-\u001f\u007f]/;
   const MODES = { OtaUpdate: 'Іде оновлення прошивки', IrLearn: 'Іде навчання пульта', WifiSetup: 'Пристрій налаштовує Wi-Fi' };
@@ -185,6 +188,7 @@
       setText(r.note, notes.join(' '));
       r.note.hidden = !notes.length;
     });
+    if (d) followHash();                                  // W3: доскрол до #city, коли список входів уже займає своє місце
   }
 
   function applyVu(d, i) {
@@ -274,6 +278,217 @@
     wrows.forEach(([k, td]) => setText(td, v[k]));
   }
 
+  /* ---------- Погода й місто (W3; web_api.md §17) ---------- */
+  /* Усе, що надійшло від пристрою (місто, область, країна), вставляється лише через textContent / el(). */
+  const wx = {
+    city: g('wx-city'), coords: g('wx-coords'), stat: g('wx-stat'), refresh: g('wx-refresh'),
+    form: g('wx-form'), q: g('wx-q'), cnt: g('wx-q-cnt'), err: g('wx-q-err'), find: g('wx-find'), busy: g('wx-busy'),
+    msg: g('wx-msg'), pick: g('wx-pick'), list: g('wx-list'), del: g('wx-del'),
+  };
+  const wxField = { input: wx.q, err: wx.err };   // для setErr()
+  wx.q.maxLength = CONFIG.weatherQueryMaxBytes;   // символів ≤ байтів; точна перевірка в БАЙТАХ — validateQuery()
+
+  let wxData = null;          // остання відповідь GET /api/weather
+  let wxLoadErr = '';         // текст помилки читання стану ('' = немає)
+  let wxLoading = false;      // триває GET /api/weather
+  let wxSearching = false;    // триває пошук (POST + опитування)
+  let wxPicking = false;      // триває вибір або видалення міста
+  let wxCands = [];           // кандидати останнього успішного пошуку (до 5)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /* Перехід за посиланням `/settings.html#city`: список входів приходить з пристрою вже ПІСЛЯ завантаження сторінки й зсуває картку вниз,
+     тож браузер лишає її не там. Після першої появи рядків входів один раз доскролюємо до картки. */
+  let hashPending = location.hash === '#city';
+  function followHash() {
+    if (!hashPending) return;
+    hashPending = false;
+    const n = document.getElementById('city');
+    if (n) n.scrollIntoView();
+  }
+
+  /* «щойно», «5 хв тому», «2 год 10 хв тому». */
+  function fmtAgo(ms) {
+    if (!isNum(ms) || ms < 0) return '';
+    const m = Math.floor(ms / 60000);
+    if (m < 1) return 'щойно';
+    if (m < 60) return m + ' хв тому';
+    const h = Math.floor(m / 60), r = m % 60;
+    if (h >= 24) return 'понад добу тому';
+    return h + ' год' + (r ? ' ' + r + ' хв' : '') + ' тому';
+  }
+  /* Координата з комою й справжнім мінусом: 50,455 / −0,128. */
+  function fmtDeg(v) {
+    return (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(3).replace('.', ',');
+  }
+
+  /* Дзеркало серверної валідації запиту: 1…64 байти UTF-8 (після обрізання пробілів), без керівних символів. */
+  function validateQuery(v) {
+    if (!v) return 'Введіть назву міста.';
+    if (CTRL.test(v)) return 'Запит містить керівні символи.';
+    if (byteLength(v) > CONFIG.weatherQueryMaxBytes) {
+      return 'Запит задовгий: максимум ' + CONFIG.weatherQueryMaxBytes + ' байт (кирилична літера = 2 байти).';
+    }
+    return '';
+  }
+  function updQueryCount() {
+    const n = byteLength(wx.q.value.trim());
+    setText(wx.cnt, n + ' / ' + CONFIG.weatherQueryMaxBytes + ' байт');
+    wx.cnt.className = (n > CONFIG.weatherQueryMaxBytes ? 'field-error' : 'hint') + ' num';
+  }
+
+  /* Помилки POST /api/weather/search, POST / DELETE /api/weather/location. Коди 409 busy / no_results і 503 busy у загальному REASONS
+     звучать інакше (там `busy` = «Пристрій зайнятий»), тому тексти тут свої; решта — через errorText. */
+  function wxApiError(e) {
+    if (e instanceof ApiError) {
+      const d = e.data || {};
+      if (e.status === 409 && e.code === 'busy') return 'Пошук уже триває. Дочекайтесь результату й спробуйте ще раз.';
+      if (e.status === 409 && e.code === 'no_results') return 'Немає результатів для вибору. Виконайте пошук ще раз.';
+      if (e.status === 503 && e.code === 'busy') return 'Сервіс погоди ще не готовий. Спробуйте за кілька секунд.';
+      if (e.code === 'out_of_range' && d.field === 'index') return 'Список міст застарів. Виконайте пошук ще раз.';
+      if (e.code === 'out_of_range' && d.field === 'query') {
+        return 'Запит має бути від ' + (isNum(d.min) ? d.min : 1) + ' до ' + (isNum(d.max) ? d.max : CONFIG.weatherQueryMaxBytes) + ' байт.';
+      }
+      if (e.code === 'invalid_value' && d.field === 'query') return 'Некоректний запит: порожній або містить недопустимі символи.';
+    }
+    return errorText(e);
+  }
+
+  function setWxMsg(text, isErr) {
+    wx.msg.hidden = !text;
+    setText(wx.msg, text || '');
+    wx.msg.className = (isErr ? 'field-error' : 'hint') + ' wx-msg';
+  }
+
+  function renderCands() {
+    wx.pick.hidden = wx.list.hidden = !wxCands.length;
+    wx.list.replaceChildren(...wxCands.map((c) => {
+      const sub = [c.admin1, c.country].filter((x) => typeof x === 'string' && x).join(', ');
+      return el('li', { class: 'station' },
+        el('div', { class: 'station-main' },
+          el('div', { class: 'station-text' },
+            el('div', { class: 'station-name' }, String(c.name)),
+            sub ? el('div', { class: 'hint' }, sub) : null),
+          el('button', { class: 'btn btn-primary', type: 'button', disabled: wxPicking, onclick: () => pickCity(c) }, 'Вибрати')));
+    }));
+  }
+
+  function renderWx() {
+    const d = wxData;
+    let city, stat = '', bad = false;
+    if (!d) {
+      city = wxLoading ? 'Завантаження…' : 'Стан невідомий';
+    } else if (!d.configured) {
+      city = 'Місто не задано';
+      stat = 'Знайдіть місто нижче: на «Головній» зʼявиться погода.';
+    } else {
+      city = 'Місто: ' + (d.city || '—');
+      const err = weatherErrorUk(d.error);
+      if (d.valid && isNum(d.tempC)) {
+        stat = 'Температура: ' + fmtTempC(d.tempC) + (isNum(d.ageMs) ? ' · оновлено ' + fmtAgo(d.ageMs) : '');
+      } else if (!err) {
+        stat = 'Очікуємо першого оновлення погоди…';
+      }
+      if (err) { stat += (stat ? '. ' : '') + 'Помилка оновлення: ' + err; bad = true; }
+    }
+    if (wxLoadErr) { stat = 'Не вдалося прочитати стан погоди: ' + wxLoadErr; bad = true; }
+
+    const hasXY = !!d && d.configured === true && isNum(d.lat) && isNum(d.lon);
+    setText(wx.city, city);
+    wx.coords.hidden = !hasXY;
+    if (hasXY) setText(wx.coords, 'lat ' + fmtDeg(d.lat) + ' · lon ' + fmtDeg(d.lon));
+    setText(wx.stat, stat);
+    wx.stat.className = 'wx-set-stat' + (bad ? ' is-err' : '');
+
+    wx.refresh.disabled = wxLoading;
+    wx.find.disabled = wxSearching || wxPicking;
+    wx.busy.hidden = !wxSearching;
+    wx.del.hidden = !(d && d.configured === true);
+    wx.del.disabled = wxSearching || wxPicking;
+    renderCands();
+  }
+
+  async function loadWeather() {
+    if (wxLoading) return;
+    wxLoading = true; renderWx();
+    try {
+      const d = await api.get('/api/weather');
+      if (!d || typeof d.configured !== 'boolean') throw new ApiError(200, null, 'bad_response');
+      wxData = d;
+      wxLoadErr = '';
+    } catch (e) {
+      wxLoadErr = errorText(e);
+    }
+    wxLoading = false; renderWx();
+  }
+
+  async function findCity() {
+    if (wxSearching || wxPicking) return;
+    const v = wx.q.value.trim();
+    const bad = validateQuery(v);
+    setErr(wxField, bad);
+    if (bad) { wx.q.focus(); return; }
+    wx.q.value = v; updQueryCount();
+    wxSearching = true; wxCands = []; setWxMsg('');
+    renderWx();
+    try {
+      await api.post('/api/weather/search', { query: v });
+      const t0 = Date.now();
+      for (;;) {
+        await sleep(CONFIG.weatherSearchPollMs);
+        const r = await api.get('/api/weather/search');
+        if (r.state === 'done' || r.state === 'not_found') {
+          const list = r.state === 'done' && Array.isArray(r.results)
+            ? r.results.filter((x) => x && isNum(x.index) && typeof x.name === 'string' && x.name).slice(0, 5) : [];
+          if (list.length) wxCands = list; else setWxMsg('Нічого не знайдено.');
+          break;
+        }
+        if (r.state === 'error') { setWxMsg('Пошук не вдався: ' + (weatherErrorUk(r.error) || 'невідома помилка.'), true); break; }
+        if (Date.now() - t0 >= CONFIG.weatherSearchTimeoutMs) { setWxMsg('Пошук триває надто довго. Спробуйте ще раз.', true); break; }
+      }
+    } catch (e) {
+      setWxMsg(wxApiError(e), true);
+    }
+    wxSearching = false; renderWx();
+  }
+
+  async function pickCity(c) {
+    if (wxPicking || wxSearching) return;
+    wxPicking = true; renderWx();
+    try {
+      await api.post('/api/weather/location', { index: c.index }, CONFIG.stationsWriteTimeoutMs);
+      wxCands = []; setWxMsg('');
+      toast('Збережено', 'ok');
+      await loadWeather();
+    } catch (e) {
+      setWxMsg(wxApiError(e), true);
+      if (e instanceof ApiError && ((e.status === 409 && e.code === 'no_results') || e.code === 'out_of_range')) wxCands = [];
+    }
+    wxPicking = false; renderWx();
+  }
+
+  async function deleteCity() {
+    if (wxPicking || wxSearching || !wxData || !wxData.configured) return;
+    const ok = await confirmDialog('Видалити місто «' + (wxData.city || '') + '»? Погоду на «Головній» буде вимкнено, доки ви не оберете нове місто.',
+      { okText: 'Видалити', danger: true });
+    if (!ok) return;
+    wxPicking = true; renderWx();
+    try {
+      await api.del('/api/weather/location', CONFIG.stationsWriteTimeoutMs);
+      toast('Місто видалено', 'ok');
+      await loadWeather();
+    } catch (e) {
+      toast(wxApiError(e), 'error');
+    }
+    wxPicking = false; renderWx();
+  }
+
+  wx.q.addEventListener('input', () => { updQueryCount(); setErr(wxField, ''); });
+  wx.form.addEventListener('submit', (ev) => { ev.preventDefault(); findCity(); });
+  wx.refresh.addEventListener('click', loadWeather);
+  wx.del.addEventListener('click', deleteCity);
+  onConnectionChange((offline) => { if (!offline && !wxData) loadWeather(); });   // після відновлення звʼязку — лише якщо стан так і не прочитано
+  updQueryCount();
+
   /* ---------- Дані ---------- */
   async function loadSettings() {
     if (loadingCfg) return;
@@ -312,6 +527,7 @@
     setBanner('busy', m ? m + '. Деякі зміни пристрій може відхилити.' : null, 'warn');
     if (st) renderWifi(ui.wifi, st.wifi);
     ui.grp.disabled = !st || !cfg || connection.offline;
+    ui.wxGrp.disabled = !st || connection.offline;       // погода не залежить від GET /api/settings
     ui.btnNames.disabled = busy;
     if (st) {
       if (!brightCtl.held()) { ui.bright.value = st.brightness; setText(ui.brightOut, st.brightness + '%'); }
@@ -325,7 +541,9 @@
   onConnectionChange(render);
   onInputsChange(renderInputsCard);
   render();
+  renderWx();
   loadSettings();
   loadVu();
+  loadWeather();
   poller.start();
 })();

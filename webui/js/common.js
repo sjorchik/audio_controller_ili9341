@@ -28,6 +28,9 @@ const CONFIG = {
   clockSyncMs: 60000,        // GET /api/time + GET /api/weather раз на хвилину (між ними час тікає локально щосекунди)
   clockRetryMs: 30000,       // повтор після невдалої синхронізації
   weatherStaleMs: 7200000,   // дані погоди старші за 2 год показуємо приглушено
+  weatherQueryMaxBytes: 64,  // «Налаштування → Погода й місто» (W3): query 1..64 байти UTF-8 (web_api.md §17.2)
+  weatherSearchPollMs: 700,  // GET /api/weather/search під час пошуку міста
+  weatherSearchTimeoutMs: 12000, // скільки чекати результат пошуку, перш ніж здатися
   hpaToMmHg: 0.750062,       // 1 гПа = 0,750062 мм рт. ст. (рішення власника 2026-11-28)
   // --- Станції (Prompt 20) ---
   stationsPollMs: 3000,      // повільніше опитування /api/status на сторінці «Станції»
@@ -323,6 +326,26 @@ function fmtPressureMm(hpa) {
 /* Кут повороту стрілки, яка в початковому стані дивиться вгору: windDirDeg = «звідки», дме «куди» = «звідки» + 180°. */
 function windArrowDeg(fromDeg) {
   return (((fromDeg % 360) + 360) % 360 + 180) % 360;
+}
+
+/* Код помилки погоди (GET /api/weather -> error; GET /api/weather/search -> error; web_api.md §17) -> український текст (W3).
+   Окрема таблиця, а не REASONS: там `timeout` / `busy` означають звʼязок із самим пристроєм, а тут — зовнішній сервіс.
+   http_<код> -> «Сервер погоди відповів помилкою <код>.»; невідомий код повертається як є; порожнє значення -> ''. */
+const WEATHER_ERRORS_UK = {
+  no_wifi: 'Немає підключення до Wi-Fi.',
+  no_time: 'Час на пристрої ще не синхронізовано.',
+  low_memory: 'Недостатньо памʼяті, спробуйте ще раз.',
+  timeout: 'Сервер погоди не відповів вчасно.',
+  tls: 'Помилка захищеного зʼєднання із сервером погоди.',
+  redirect: 'Сервер погоди відповів перенаправленням.',
+  net: 'Немає звʼязку із сервером погоди.',
+  parse: 'Сервер погоди надіслав незрозумілу відповідь.',
+};
+function weatherErrorUk(code) {
+  if (typeof code !== 'string' || !code) return '';
+  if (Object.prototype.hasOwnProperty.call(WEATHER_ERRORS_UK, code)) return WEATHER_ERRORS_UK[code];
+  const m = /^http_(\d{3})$/.exec(code);
+  return m ? 'Сервер погоди відповів помилкою ' + m[1] + '.' : code;
 }
 
 /* ---------- Іконки (інлайн-SVG) ---------- */
