@@ -391,7 +391,7 @@
       else {
         const p = pageById('settings');
         ui.wxCity.replaceChildren('Місто не задано',
-          el('a', { class: 'wx-city-link', href: (p && p.href) || '/settings.html' }, (p && p.title) || 'Налаштування'));
+          el('a', { class: 'wx-city-link', href: ((p && p.href) || '/settings.html').split('#')[0] + '#city' }, (p && p.title) || 'Налаштування'));
       }
     }
     setText(ui.wxTemp, ok ? fmtTempC(d.tempC) : '--');

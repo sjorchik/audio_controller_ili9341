@@ -451,14 +451,42 @@
     wxSearching = false; renderWx();
   }
 
+  /* W4c: після УСПІШНОГО вибору міста погода приходить не одразу (запит до Open-Meteo іде у фоні на пристрої), тож стан перечитується
+     РАЗОВО приблизно через 6 с і, якщо дані так і не прийшли (valid=false і немає error), ще раз приблизно через 15 с від вибору.
+     Це не опитування: максимум два GET /api/weather. Таймери скасовуються при повторному виборі, видаленні, прихованій вкладці й виході зі сторінки. */
+  const WX_RETRY1_MS = 6000;    // перше перечитування від моменту вибору
+  const WX_RETRY2_MS = 15000;   // друге (від моменту вибору), лише якщо дані так і не прийшли
+  const wxRetry = { ids: [] };
+  function wxRetryCancel() {
+    wxRetry.ids.forEach(clearTimeout);
+    wxRetry.ids = [];
+  }
+  function wxRetryNeeded() {   // дані ще не прийшли й помилки немає
+    return !!(wxData && wxData.configured === true && wxData.valid !== true && !wxData.error);
+  }
+  function wxRetryStep(delayMs, isLast) {
+    wxRetry.ids.push(setTimeout(async () => {
+      if (document.hidden || wxPicking || wxSearching) { wxRetryCancel(); return; }
+      await loadWeather();
+      if (!isLast && wxRetryNeeded()) wxRetryStep(WX_RETRY2_MS - WX_RETRY1_MS, true);
+    }, delayMs));
+  }
+  function wxRetrySchedule() {
+    wxRetryCancel();
+    if (wxData && wxData.valid === true) return;   // дані вже є — перечитувати нічого
+    wxRetryStep(WX_RETRY1_MS, false);
+  }
+
   async function pickCity(c) {
     if (wxPicking || wxSearching) return;
+    wxRetryCancel();
     wxPicking = true; renderWx();
     try {
       await api.post('/api/weather/location', { index: c.index }, CONFIG.stationsWriteTimeoutMs);
       wxCands = []; setWxMsg('');
       toast('Збережено', 'ok');
       await loadWeather();
+      wxRetrySchedule();
     } catch (e) {
       setWxMsg(wxApiError(e), true);
       if (e instanceof ApiError && ((e.status === 409 && e.code === 'no_results') || e.code === 'out_of_range')) wxCands = [];
@@ -471,6 +499,7 @@
     const ok = await confirmDialog('Видалити місто «' + (wxData.city || '') + '»? Погоду на «Головній» буде вимкнено, доки ви не оберете нове місто.',
       { okText: 'Видалити', danger: true });
     if (!ok) return;
+    wxRetryCancel();
     wxPicking = true; renderWx();
     try {
       await api.del('/api/weather/location', CONFIG.stationsWriteTimeoutMs);
@@ -486,6 +515,8 @@
   wx.form.addEventListener('submit', (ev) => { ev.preventDefault(); findCity(); });
   wx.refresh.addEventListener('click', loadWeather);
   wx.del.addEventListener('click', deleteCity);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) wxRetryCancel(); });   // W4c
+  window.addEventListener('pagehide', wxRetryCancel);
   onConnectionChange((offline) => { if (!offline && !wxData) loadWeather(); });   // після відновлення звʼязку — лише якщо стан так і не прочитано
   updQueryCount();
 
