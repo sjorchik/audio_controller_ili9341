@@ -54,7 +54,8 @@ constexpr int kBtnOk    = 41;
 // --- IR приймач ---
 constexpr int kIrIn = 47;         // RMT RX, active-low
 
-// --- Резерв UART1 (майбутній BT-модуль) ---
+// --- UART1: лінк з media-модулем (WROOM RX=GPIO32, TX=GPIO33), core/media_link.* [P1] ---
+// Імена kUart1Tx / kUart1Rx лишаються (на них спирається static_assert в amp_standby.cpp).
 constexpr int kUart1Tx = 42;
 constexpr int kUart1Rx = 48;
 

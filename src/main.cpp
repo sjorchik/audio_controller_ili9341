@@ -52,6 +52,7 @@
 #include "core/events.h"
 #include "core/settings.h"       // [Prompt 6] ДОДАНО
 #include "core/settings_test.h"  // [Prompt 6] ДОДАНО
+#include "core/media_link.h"  // [P1] ДОДАНО
 #include "core/time_service.h"  // [S2a] ДОДАНО
 #include "core/weather_service.h"  // [S2b] ДОДАНО
 #include "input/buttons.h"
@@ -263,6 +264,13 @@ static void initWeather() {
     }
 }
 
+// [P1] ДОДАНО: лінк з media-модулем (UART1 + задача media_link). Нічого не блокує; без модуля стан Offline.
+static void initMediaLink() {
+    if (!MediaLink::begin()) {
+        Serial.println("[MAIN] Media link init failed");
+    }
+}
+
 // [Prompt 8] ДОДАНО: AppController. Останній з модулів, від яких він залежить
 // (EventBus, Settings, input_selector, плеєр, line_path). [P48a] begin() без параметрів.
 static void initAppController() {
@@ -411,6 +419,9 @@ void setup() {
 
     // [S2b] ДОДАНО: сервіс погоди після Wi-Fi і часу.
     initWeather();
+
+    // [P1] ДОДАНО: лінк з media-модулем (після Wi-Fi / часу / погоди; від AppController поки не залежить).
+    initMediaLink();
 
     // [Prompt 44] ДОДАНО. [Prompt 47c] ПЕРЕНЕСЕНО ПЕРЕД AppController: begin() проходу має відбутись до першого
     // powerOnTransition() контролера (стартує на зовнішньому вході й одразу керує LinePath).

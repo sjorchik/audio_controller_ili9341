@@ -1,0 +1,153 @@
+#pragma once
+
+// [P1] Автомат зв'язку з media-модулем + дзеркало стану + черга команд. ЧИСТИЙ код (без Arduino,
+// без FreeRTOS): час подається параметром nowMs, ввід-вивід — через MediaLinkCore::Io. Саме тому
+// його можна тестувати на ПК на симуляції часу. НЕ потокобезпечний: зовнішній код (core/media_link.*)
+// обгортає виклики м'ютексом.
+//
+// Стани (розд. 3 контракту):
+//   Handshake -- READY(proto_ver == 4) -------------> Online
+//   Handshake -- READY(proto_ver != 4) -------------> Incompatible
+//   Handshake/Online/Incompatible -- тиша 3000 мс --> Offline
+//   Offline -- будь-який валідний кадр -------------> Handshake (одразу HELLO)
+//   Online -- READY без нашого HELLO (модуль перезапустився) --> Handshake
+//   Incompatible -- READY з proto_ver == 4 ---------> Handshake
+// Старт: begin() -> Handshake, HELLO зараз і далі раз на kHelloRetryMs; якщо за kLinkTimeoutMs не прийшло
+// жодного валідного кадру — Offline (далі лише HB раз на секунду, без HELLO).
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "config/media_link_config.h"
+#include "core/media_protocol.h"
+#include "core/media_state.h"
+
+class MediaLinkCore {
+public:
+    // Ввід-вивід. write — неблокуюче записати до len байтів, повернути скільки записано; space — скільки
+    // байтів можна записати зараз без блокування; log — необов'язковий рядок для логу (без тегу й '\n').
+    struct Io {
+        size_t (*write)(void* ctx, const uint8_t* data, size_t len);
+        size_t (*space)(void* ctx);
+        void (*log)(void* ctx, const char* msg);
+        void* ctx;
+    };
+
+    // Початкові значення, які S3 шле після Handshake (розд. 3): SHUF, REP, SCOPE, AUTOSTART, LVL bt/sd/usb.
+    // Підключає P5 (значення зі Settings); у P1 провайдера немає -> нічого не шлеться.
+    struct InitialValues {
+        bool shuffle;
+        uint8_t repeat;       // 0..2
+        bool scopeFolder;
+        bool autostart;
+        int8_t lvlBtDb;       // -40..0
+        int8_t lvlSdDb;
+        int8_t lvlUsbDb;
+    };
+    typedef bool (*InitialValuesFn)(InitialValues& out, void* ctx);  // false = немає що слати
+
+    struct Stats {
+        uint32_t rxFrames;
+        uint32_t rxBadArgs;     // валідний кадр, але аргументи не за контрактом
+        uint32_t rxUnknown;     // валідний кадр невідомої події (життя зараховано)
+        uint32_t rxMalformed;   // валідний кадр без імені / з завеликою кількістю полів
+        uint32_t txFrames;
+        uint32_t txDrops;       // не вистачило місця в TX-буфері
+        uint32_t helloSent;
+        uint32_t linkLosses;    // Online/Incompatible -> Offline
+        uint32_t restarts;      // READY без нашого HELLO (модуль перезапустився)
+    };
+
+    MediaLinkCore() { memset_(); }
+
+    // Починає роботу: стан Handshake, перший HELLO одразу.
+    void begin(const Io& io, uint32_t nowMs);
+
+    // Подати прийняті байти (будь-якими шматками).
+    void onBytes(const uint8_t* data, size_t len, uint32_t nowMs);
+
+    // Таймери: HB, HELLO, тиша -> Offline, запасний GET, відправка черги, зведення помилок. Викликати
+    // часто (раз на кілька мс).
+    void tick(uint32_t nowMs);
+
+    // Поставити команду в чергу. false — не Online (Offline / Handshake / Incompatible), некоректні
+    // аргументи або черга повна.
+    bool send(const media_proto::Command& c);
+
+    // Для MEDIA_LINK_TEST: сирий кадр. Body — без '$', '*XX', LF (сума й обрамлення додаються);
+    // Frame — рядок як є, LF додається. Обидва пишуть напряму, поза чергою й поза перевіркою стану.
+    bool sendRawBody(const char* body);
+    bool sendRawFrame(const char* frame);
+
+    // Ручний перезапуск рукостискання (HELLO зараз; стан -> Handshake). Для MEDIA_LINK_TEST.
+    void restartHandshake(uint32_t nowMs);
+
+    void setInitialValuesProvider(InitialValuesFn fn, void* ctx) {
+        initFn_ = fn;
+        initCtx_ = ctx;
+    }
+
+    // Копія дзеркала (з актуальними лічильниками кадрів).
+    void snapshot(MediaState& out) const;
+
+    LinkState link() const { return st_.link; }
+    const Stats& stats() const { return stats_; }
+    const media_proto::ParserCounters& parserCounters() const { return parser_.counters(); }
+    uint8_t queued() const { return qCount_; }
+
+private:
+    void memset_();
+    void logf(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+    bool txFrame(const char* frame, size_t len);
+    bool txCommand(const media_proto::Command& c);
+    bool push(const media_proto::Command& c);
+    void flushQueue();
+
+    void handleFrame(const media_proto::Frame& f, uint32_t now);
+    void dispatch(const media_proto::Event& e, uint32_t now);
+    void onReady(const media_proto::Event& e, uint32_t now);
+    void apply(const media_proto::Event& e, uint32_t now);
+
+    void setLink(LinkState s, const char* why);
+    void enterHandshake(uint32_t now, const char* why);
+    void enterOnline(uint32_t now);
+    void goOffline(uint32_t now);
+    void sendHello(uint32_t now);
+    void sendHelloIfStale(uint32_t now);
+    void resetModuleFields();
+    void clearTrackInfo();
+
+    Io io_;
+    media_proto::FrameParser parser_;
+    // Робочі буфери розбору — члени (ядро лежить у PSRAM), а не локальні змінні: так стек задачі коротший на ≈ 1 КБ.
+    media_proto::Frame rxFrame_;
+    media_proto::Message msg_;
+    media_proto::Event evt_;
+    MediaState st_;
+    Stats stats_;
+
+    media_proto::Command q_[media_link_cfg::kCmdQueueLen];
+    uint8_t qHead_;
+    uint8_t qCount_;
+
+    bool begun_;
+    bool hbSent_;
+    bool helloEver_;
+    bool rxEver_;
+    bool stateSeen_;
+    uint8_t pendingReplies_;
+    uint8_t getAttempts_;
+    uint16_t hbSeq_;
+    uint32_t lastHbMs_;
+    uint32_t lastHelloMs_;
+    uint32_t lastRxMs_;
+    uint32_t hsEnterMs_;
+    uint32_t onlineEnterMs_;
+    uint32_t lastGetMs_;
+    uint32_t lastBadLogMs_;
+    uint32_t badLogged_;
+    uint32_t dbgFrames_;
+
+    InitialValuesFn initFn_;
+    void* initCtx_;
+};

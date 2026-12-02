@@ -7,6 +7,15 @@
 // У версії 1 не використовується.
 #define ENABLE_BT_UART 0
 
+// [P1] Лінк з media-модулем (ESP32-WROOM) по UART1: core/media_link.*, контракт docs/UART_CONTRACT.md.
+// MEDIA_LINK = 0 — UART1 не чіпається, задача не створюється, MediaLink::* — заглушки.
+#define MEDIA_LINK 1
+// Серіал-лог [MEDIA]: зміни стану лінка, перші кадри, помилки модуля. У релізі 0.
+#define MEDIA_LINK_DEBUG 1
+// Консоль `media.*` у Serial (media.help). Читає Serial у задачі media_link — не вмикати разом з іншими
+// Serial-тестами. У релізі 0.
+#define MEDIA_LINK_TEST 1
+
 // VU-метр: загальний вимикач. 0 — VU немає ні на радіо, ні на зовнішніх входах
 // (блок VU на екрані порожній, джерело VuSourceDecodedPcm вимкнено).
 // Радіо: рівні з декодованих PCM-семплів (VuSourceDecodedPcm).
