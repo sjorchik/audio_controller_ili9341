@@ -16,6 +16,9 @@
 // Serial-тестами. У релізі 0.
 #define MEDIA_LINK_TEST 1
 
+// [P2] Серіал-лог [PLAYER]: команди керування входом Player, pause при виході. У релізі 0.
+#define PLAYER_DEBUG 1
+
 // VU-метр: загальний вимикач. 0 — VU немає ні на радіо, ні на зовнішніх входах
 // (блок VU на екрані порожній, джерело VuSourceDecodedPcm вимкнено).
 // Радіо: рівні з декодованих PCM-семплів (VuSourceDecodedPcm).

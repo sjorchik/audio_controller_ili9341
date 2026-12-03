@@ -52,6 +52,7 @@
 
 #include "config/eq_config.h"  // [Prompt 49a] eq_cfg::kBandCount для AppStateData::eqGainsDb
 #include "core/events.h"  // [Prompt 15] ДОДАНО: тип Action
+#include "core/player_info.h"  // [P2] PlayerInfo (стан media-модуля)
 
 // Режими пристрою.
 enum class Mode : uint8_t {
@@ -197,6 +198,11 @@ struct AppStateData {
     // Чутливість VU активного входу, дБ (vu_sens_cfg::kMinDb..kMaxDb; 0 = без зсуву). Лише AppController пише.
     // Сам VU зсув застосовує audio/vu_source (VuSource::setSensitivityDb); поле — для веб-статусу й діагностики.
     int8_t vuSensDb;
+
+    // --- [P2] ДОДАНО (в кінець структури) ---
+    // Стан Player (media-модуль). Повний — на вході Player; на інших входах осмислене лише player.link, решта нулі.
+    // Нулі = «немає даних» (Offline / Off / Idle), тож app_state.cpp не змінюється. Лише AppController пише.
+    PlayerInfo player;
 };
 
 class AppState {

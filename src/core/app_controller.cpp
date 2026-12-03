@@ -228,6 +228,10 @@
 #include "core/settings.h"
 #include "input/ir_rc5.h"            // [Prompt 15] ДОДАНО
 #include "net/wifi_manager.h"       // [Prompt 12] ДОДАНО
+#include "config/player_config.h"    // [P2]
+#include "core/media_link.h"          // [P2] MediaLink (команди Player)
+#include "core/player_logic.h"         // [P2]
+#include "core/player_bridge.h"        // [P2] MediaState -> PlayerInfo
 #include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(): 1 = Computer, 2 = Aux через line_path; 3 = Плеєр без проходу
 // [Prompt 25] Рівень виходу декодера по станціях (Station::levelDb). startStream() — ЄДИНЕ місце
 // запуску потоку (старт, standby, вибір зі списку, LEFT/RIGHT, веб StationPlay, відкладений
@@ -1726,9 +1730,171 @@ void powerOnTransition() {
 }
 
 // --- Дії -------------------------------------------------------------------
+// --- [P2] Керування входом Player ------------------------------------------------------------------------
+#if PLAYER_DEBUG
+#define PLAYER_LOG(...) Serial.printf("[PLAYER] " __VA_ARGS__)
+#else
+#define PLAYER_LOG(...) \
+    do {                \
+    } while (0)
+#endif
+
+uint32_t s_playerRejectLogMs = 0;     // [P2] лог відхилених команд — не частіше kRejectLogPeriodMs
+bool s_playerRejectLogged = false;
+
+// Prev / Next / Play-Pause модулю. Не Online (Offline / Handshake / Incompatible) — команда відхиляється
+// (MediaLink і сам поверне false), у лозі один рядок не частіше за pstate_cfg::kRejectLogPeriodMs.
+void playerCommand(player_logic::Cmd c) {
+    if (c == player_logic::Cmd::None) {
+        return;
+    }
+    const char* name = "?";
+    switch (c) {
+        case player_logic::Cmd::Prev:            name = "prev"; break;
+        case player_logic::Cmd::Next:            name = "next"; break;
+        case player_logic::Cmd::TogglePlayPause: name = "toggle"; break;
+        default: return;
+    }
+    const LinkState link = MediaLink::linkState();
+    if (link != LinkState::Online) {
+        if (player_logic::allowLog(millis(), s_playerRejectLogMs, pstate_cfg::kRejectLogPeriodMs,
+                                   s_playerRejectLogged)) {
+            PLAYER_LOG("%s ignored: link %s\n", name, linkStateName(link));
+        }
+        return;
+    }
+    bool ok = false;
+    switch (c) {
+        case player_logic::Cmd::Prev:            ok = MediaLink::prev(); break;
+        case player_logic::Cmd::Next:            ok = MediaLink::next(); break;
+        case player_logic::Cmd::TogglePlayPause: ok = MediaLink::togglePlayPause(); break;
+        default: break;
+    }
+    PLAYER_LOG("%s %s\n", name, ok ? "sent" : "not queued");
+}
+
+MediaState* mediaStateBuf();  // [P2] визначено нижче (блок стану Player)
+
+// Вихід з Player на інший вхід / у standby: pause модулю (лише з Player, лише Online і лише коли модуль грає:
+// у Idle / Pause / Stop команда PAUSE дала б ERR bad_state).
+void playerPauseOnLeave(uint8_t fromInput, uint8_t toInput) {
+    const bool online = MediaLink::linkState() == LinkState::Online;
+    if (!player_logic::shouldPauseOnLeave(fromInput, toInput, online, inputs_cfg::kPlayer,
+                                          pstate_cfg::kPauseOnLeave)) {
+        return;
+    }
+    MediaState* ms = mediaStateBuf();
+    if (ms != nullptr && MediaLink::getState(*ms) &&
+        (ms->play == media_proto::PlayState::Idle || ms->play == media_proto::PlayState::Pause ||
+         ms->play == media_proto::PlayState::Stop)) {
+        PLAYER_LOG("pause on leave skipped (play=%s)\n", media_proto::playStateName(ms->play));
+        return;
+    }
+    const bool ok = MediaLink::pause();
+    PLAYER_LOG("pause on leave (%s)\n", ok ? "sent" : "not queued");
+}
+
+// --- [P2] Стан Player в AppState + цикл джерел ------------------------------------------------------------
+MediaState* s_mediaBuf = nullptr;   // копія дзеркала модуля (~600 Б): у PSRAM, не у стеку й не у внутрішній RAM
+bool s_mediaBufTried = false;
+uint32_t s_pubRev = 0;              // MediaState::rev останньої публікації повного стану
+bool s_pubFull = false;             // в AppState зараз повний стан Player (а не лише link)
+bool s_pubLinkValid = false;
+LinkState s_pubLink = LinkState::Offline;
+uint32_t s_pubSig = 0;              // підпис для логу «лише при зміні»
+
+MediaState* mediaStateBuf() {
+    if (s_mediaBuf == nullptr && !s_mediaBufTried) {
+        s_mediaBufTried = true;
+        void* m = ps_malloc(sizeof(MediaState));
+        if (m != nullptr) {
+            memset(m, 0, sizeof(MediaState));
+            s_mediaBuf = static_cast<MediaState*>(m);
+        } else {
+            PLAYER_LOG("no PSRAM for media state mirror\n");
+        }
+    }
+    return s_mediaBuf;
+}
+
+void applyPlayerFull(AppStateData& s, void* c) {
+    player_bridge::fillPlayerInfo(s.player, *static_cast<const MediaState*>(c));
+}
+
+void applyPlayerLinkOnly(AppStateData& s, void* c) {
+    const LinkState l = *static_cast<const LinkState*>(c);
+    memset(&s.player, 0, sizeof(s.player));
+    s.player.link = l;
+}
+
+// Міст MediaLink -> AppStateData::player. На вході Player — повний стан, коли змінилось дзеркало (rev);
+// на інших входах — лише link (і одноразове очищення решти після виходу з Player). Викликати під s_lock.
+void syncPlayerState(bool force) {
+    const bool onPlayer = (s_input == inputs_cfg::kPlayer) && !logicallyStandby();
+    if (!onPlayer) {
+        LinkState link = MediaLink::linkState();
+        if (s_pubFull || !s_pubLinkValid || link != s_pubLink) {
+            AppState::modify(applyPlayerLinkOnly, &link);
+            s_pubFull = false;
+            s_pubLink = link;
+            s_pubLinkValid = true;
+        }
+        return;
+    }
+    MediaState* ms = mediaStateBuf();
+    if (ms == nullptr || !MediaLink::getState(*ms)) {
+        return;
+    }
+    if (!force && s_pubFull && ms->rev == s_pubRev) {
+        return;
+    }
+    AppState::modify(applyPlayerFull, ms);
+    s_pubFull = true;
+    s_pubRev = ms->rev;
+    s_pubLink = ms->link;
+    s_pubLinkValid = true;
+#if PLAYER_DEBUG
+    PlayerInfo info;  // лише для підпису / логу (268 Б у стеку AppController на мить)
+    player_bridge::fillPlayerInfo(info, *ms);
+    const uint32_t sig = player_bridge::infoSignature(info);
+    if (sig != s_pubSig) {
+        s_pubSig = sig;
+        PLAYER_LOG("link=%s src=%s play=%s track=%u/%u bt=%s title=\"%s\" err=%s(%lu)\n", linkStateName(info.link),
+                   media_proto::sourceName(info.source), media_proto::playStateName(info.play),
+                   static_cast<unsigned>(info.trackNo), static_cast<unsigned>(info.trackTotal),
+                   media_proto::btStatusName(info.bt), info.title, info.errCode,
+                   static_cast<unsigned long>(info.errCount));
+    }
+#endif
+}
+
+// Довге OK на Player: джерело SD -> USB -> BT -> SD (з none — SD). Недоступні джерела не пропускаємо:
+// відповідь ERR модуля потрапляє в стан.
+void playerCycleSource() {
+    const LinkState link = MediaLink::linkState();
+    if (link != LinkState::Online) {
+        if (player_logic::allowLog(millis(), s_playerRejectLogMs, pstate_cfg::kRejectLogPeriodMs,
+                                   s_playerRejectLogged)) {
+            PLAYER_LOG("source cycle ignored: link %s\n", linkStateName(link));
+        }
+        return;
+    }
+    player_logic::SrcId cur = player_logic::SrcId::Off;
+    MediaState* ms = mediaStateBuf();
+    if (ms != nullptr && MediaLink::getState(*ms)) {
+        cur = player_bridge::srcFromProto(ms->source);
+    }
+    const player_logic::SrcId next = player_logic::nextSource(cur);
+    const media_proto::Source target = player_bridge::srcToProto(next);
+    const bool ok = MediaLink::selectSource(target);
+    PLAYER_LOG("source %s -> %s (%s)\n", media_proto::sourceName(player_bridge::srcToProto(cur)),
+               media_proto::sourceName(target), ok ? "sent" : "not queued");
+}
+
 void enterStandby() {
     APP_LOG("standby on\n");
     closeEq("standby");  // [Prompt 49a]
+    playerPauseOnLeave(s_input, player_logic::kNoInput);  // [P2] standby з Player: pause модулю
     s_phase = Phase::None;
     s_target = AdjustTarget::Volume;  // [Prompt 31]
     s_menuCtx = MenuContext::None;
@@ -1830,6 +1996,7 @@ void changeInput(uint8_t newIdx) {
     closeEq("input_change");  // [Prompt 49a] зміна входу з будь-якого джерела закриває екран «EQ + баланс»
     captureActiveProfile();  // [Prompt 21b] профіль старого входу фіксуємо ДО зміни s_input
     const uint8_t prevIdx = s_input;
+    playerPauseOnLeave(prevIdx, newIdx);  // [P2] вихід з Player: pause модулю
     s_input = newIdx;
     s_mode = (newIdx == 0) ? Mode::Radio : Mode::ExternalInput;
     // [Prompt 47c] Вхід<->вхід через прохід: без Phase::Settle (мʼют проходу веде автомат Switching).
@@ -1845,6 +2012,7 @@ void changeInput(uint8_t newIdx) {
     // старт проходу / Switching (чип, гучність і EQ входу надсилаються, коли прохід цифрово замʼючений).
     routeInput();
     publishStationName();  // [Prompt 20b]: вхід Radio -> назва зі списку, інакше порожньо
+    syncPlayerState(true);  // [P2] вхід на Player — повний стан одразу; вихід — лише link
     s_persistNeeded = true;
 }
 
@@ -2121,11 +2289,15 @@ void handleMainEvent(const Event& e) {
         case Action::LEFT:
             if (plain && s_input == 0 && s_mode != Mode::WifiSetup) {
                 stepStation(cfg::kStationLeftStep);
+            } else if (plain && s_input == inputs_cfg::kPlayer && s_mode != Mode::WifiSetup) {
+                playerCommand(player_logic::mapKey(player_logic::Key::Left, s_input, inputs_cfg::kPlayer));  // [P2]
             }
             break;
         case Action::RIGHT:
             if (plain && s_input == 0 && s_mode != Mode::WifiSetup) {
                 stepStation(cfg::kStationRightStep);
+            } else if (plain && s_input == inputs_cfg::kPlayer && s_mode != Mode::WifiSetup) {
+                playerCommand(player_logic::mapKey(player_logic::Key::Right, s_input, inputs_cfg::kPlayer));  // [P2]
             }
             break;
         case Action::OK:
@@ -2134,6 +2306,13 @@ void handleMainEvent(const Event& e) {
                     openStationList();
                 } else if (!e.repeat) {
                     togglePlayPause();
+                }
+            } else if (s_input == inputs_cfg::kPlayer && s_mode != Mode::WifiSetup) {  // [P2]
+                // Коротке OK = play / pause модуля; довге утримання (одна подія, repeat = false) = цикл джерел.
+                if (e.longPress) {
+                    playerCycleSource();
+                } else if (!e.repeat) {
+                    playerCommand(player_logic::mapKey(player_logic::Key::Ok, s_input, inputs_cfg::kPlayer));
                 }
             }
             break;
@@ -2625,6 +2804,7 @@ void tickLocked() {
         }
         syncStationLevel();  // [Prompt 25]
         syncPlayer();
+        syncPlayerState(false);  // [P2]
         if (eqOpen()) {
             publishState();  // [Prompt 49a] зміна пресету / балансу з вебу при відкритому екрані — видно без події
         }
