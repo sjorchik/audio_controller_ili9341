@@ -38,6 +38,13 @@ constexpr int kAmpStby = 46;      // 1 = працює, 0 = standby; strapping-п
 // Рекомендація до плати: pulldown на затворі / базі драйвера реле (тоді до begin() реле = Computer).
 constexpr int kInputRelay = 1;
 
+// --- [P6] Друге реле: вхід Player (media-модуль) ---
+// HIGH = Player (вихід модуля -> PCM1808), LOW = шлях Computer / Aux (через реле kInputRelay).
+// Пін призначено ПРЯМОЮ вказівкою власника (2026-12-03). Активний рівень — input_selector_cfg::kPlayerRelayActiveHigh.
+// Реле на платі ще НЕ змонтоване: код від цього не залежить (пін просто виставляється).
+// Рекомендація до плати: pulldown на затворі / базі драйвера реле (до begin() і під час скидання = LOW = не Player).
+constexpr int kPlayerRelay = 2;
+
 // --- Енкодер ---
 constexpr int kEncA   = 4;        // PCNT
 constexpr int kEncB   = 5;        // PCNT

@@ -232,7 +232,7 @@
 #include "core/media_link.h"          // [P2] MediaLink (команди Player)
 #include "core/player_logic.h"         // [P2]
 #include "core/player_bridge.h"        // [P2] MediaState -> PlayerInfo
-#include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(): 1 = Computer, 2 = Aux через line_path; 3 = Плеєр без проходу
+#include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(); [P6] 1 = Computer, 2 = Aux, 3 = Плеєр — усі через line_path
 // [Prompt 25] Рівень виходу декодера по станціях (Station::levelDb). startStream() — ЄДИНЕ місце
 // запуску потоку (старт, standby, вибір зі списку, LEFT/RIGHT, веб StationPlay, відкладений
 // старт без Wi-Fi, зміна входу): воно виставляє рівень станції через
@@ -1413,7 +1413,7 @@ bool lineResourcesPresent() {
 
 // Пресет EQ входу idx (Settings::profiles) -> екземпляр EQ проходу.
 void lineApplyEq(uint8_t idx) {
-    if (!inputs_cfg::usesLinePath(idx) || !LinePath::isReady()) {  // [D2a] радіо (0) і Плеєр (3) — не прохід
+    if (!inputs_cfg::usesLinePath(idx) || !LinePath::isReady()) {  // [P6] радіо (0) — не прохід; Плеєр (3) іде через прохід
         return;
     }
     const Settings st = SettingsStore::snapshot();
@@ -1493,7 +1493,7 @@ void lineReleaseDone(uint32_t now) {
     if (logicallyStandby() || s_mode == Mode::OtaUpdate || restarting()) {
         return;  // тиша; новий старт — при виході зі standby / невдачі OTA
     }
-    if (inputs_cfg::usesLinePath(s_input)) {  // [D2a] було s_input != 0: Плеєр (3) проходу не потребує
+    if (inputs_cfg::usesLinePath(s_input)) {  // [P6] входи 1..3 (Computer / Aux / Плеєр) — прохід
         if (after == LineAfter::Fail) {
             lineSetState(LineState::Failed);
             APP_LOG("line: giving up, silent until the input is selected again\n");
@@ -1512,7 +1512,7 @@ void lineReleaseDone(uint32_t now) {
         return;
     }
     if (s_input != 0) {
-        return;  // [D2a] Плеєр (3): ресурси проходу звільнено, звук мовчить (радіо не стартуємо)
+        return;  // [P6] недосяжно для 1..3 (їх веде гілка вище); захист від недійсного s_input: радіо не стартуємо
     }
     // Вхід — радіо: RAM проходу вже звільнена, стартуємо потік. Settle перезапускаємо: радіо до розмʼюту в мʼюті.
     startTransition();
@@ -1654,24 +1654,7 @@ void routeInput() {
         }
         return;
     }
-    if (!inputs_cfg::usesLinePath(s_input)) {
-        // [D2a] Плеєр (3): заглушка. Прохід не запускаємо, радіо не стартуємо, реле не чіпаємо: вихід у тиші.
-        // Якщо прохід був активним (Computer / Aux -> Плеєр) — звільняємо його; lineReleaseDone() далі нічого не стартує.
-        switch (s_lineState) {
-            case LineState::Off:
-            case LineState::Failed:
-                lineSetState(LineState::Off);
-                break;
-            case LineState::Releasing:
-                s_lineAfter = LineAfter::Auto;
-                break;
-            default:
-                s_lineAfter = LineAfter::Auto;
-                lineBeginRelease();  // мʼют -> returnToRadio() -> тиша (lineReleaseDone)
-                break;
-        }
-        return;
-    }
+    // [P6] Зовнішні входи 1..3 (Computer / Aux / Плеєр) — один шлях через прохід (реле: input_selector::select()).
     switch (s_lineState) {
         case LineState::Off:
         case LineState::Failed:
@@ -3257,7 +3240,7 @@ bool AppController::applyLineEq(uint8_t input, const int8_t gains[eq_cfg::kBandC
         xSemaphoreTakeRecursive(s_lock, pdMS_TO_TICKS(cfg::kLockTimeoutMs)) != pdTRUE) {
         return false;
     }
-    if (inputs_cfg::usesLinePath(input) && input == s_input && LinePath::isReady()) {  // [D2a] Плеєр (3) — не прохід
+    if (inputs_cfg::usesLinePath(input) && input == s_input && LinePath::isReady()) {  // [P6] входи 1..3 (в т.ч. Плеєр) — прохід
         LinePath::setEqAllDb(gains);  // неблокуюче; діє й до старту проходу
         APP_LOG("line EQ preset applied live (input %u)\n", static_cast<unsigned>(input));
     }
