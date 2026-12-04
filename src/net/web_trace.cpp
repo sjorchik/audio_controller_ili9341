@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
 #include <atomic>
+#include <esp_heap_caps.h>   // [P3] P3_APPLIED: рядок з вільною внутрішньою RAM у таблиці [TASK]
 #include <esp_wifi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,11 @@ void onRequest(AsyncWebServerRequest* req, ArMiddlewareNext next) {
 // [W1b] Одноразовий список усіх задач: ім'я, ядро, пріоритет, мінімальний вільний стек.
 // Потрібен, щоб побачити, де працює внутрішня задача декодування ESP32-audioI2S ("start audio task").
 void dumpTasks() {
+    // [P3] Заголовок таблиці: вільна внутрішня RAM (для порівняння «до / після» й на вході Player).
+    Serial.printf("[TASK] t=%lu internal heap free=%u min=%u largest=%u\n", static_cast<unsigned long>(millis()),
+                  static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                  static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+                  static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
     const UBaseType_t n = uxTaskGetNumberOfTasks();
     TaskStatus_t* arr = static_cast<TaskStatus_t*>(malloc(n * sizeof(TaskStatus_t)));
     if (arr == nullptr) {
@@ -76,7 +82,14 @@ void traceTask(void*) {
     TraceLine l;
     uint32_t reported = 0;
     uint32_t underruns = AudioPlayer::bufferUnderrunCount();
+    uint32_t lastTable = millis();   // [P3] момент останнього друку таблиці [TASK]
     for (;;) {
+        // [P3] Періодична таблиця [TASK] (web_cfg::kTaskTableEveryMs; 0 = лише один раз після старту).
+        if (web_cfg::kTaskTableEveryMs > 0 &&
+            static_cast<uint32_t>(millis() - lastTable) >= web_cfg::kTaskTableEveryMs) {
+            lastTable = millis();
+            dumpTasks();
+        }
         // [W1b] 100 мс: і черга рядків, і спостереження за недовантаженням буфера плеєра.
         if (xQueueReceive(s_queue, &l, pdMS_TO_TICKS(100)) == pdTRUE) {
             Serial.println(l.text);

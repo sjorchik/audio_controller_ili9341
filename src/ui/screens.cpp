@@ -31,6 +31,9 @@
 #warning "DISPLAY_DEMO = 1: постав 0 у config/display_config.h, щоб показувати реальні екрани"
 #endif
 
+#include "config/player_screen_config.h"   // [P3] P3_APPLIED: розкладка екрана Player
+#include "ui/player_view.h"                // [P3] чиста логіка екрана Player
+
 // [Prompt 11] ВИНЯТОК З ІЗОЛЯЦІЇ: окрім AppState::snapshot(), цей файл читає
 // UiFonts/UiIcons і StationStore::count()/get() (список станцій потрібен одразу
 // для кількох сусідніх рядків). StationStore — модуль чистих даних, не залізо,
@@ -765,7 +768,234 @@ void drawStandby() {
     drawCentered("Standby", c::kStandbyCaptionY, FontSize::Tiny, c::kColorDim);
 }
 
-// [S2c1] Основний екран 320×240 (Radio / ExternalInput; Player — заглушка). Порядок шарів: смуга стану,
+// ---------------------------------------------------------------------------
+// [P3] Екран Player (вхід Player, link == Online). Слоти ті самі, що на екрані радіо: тег джерела (ml::kTagY), назва
+// треку (XLarge, marquee s_station), виконавець (Small, marquee s_track), на місці VU — смуга прогресу з часами.
+// Чиста логіка — ui/player_view.*; тут адаптер PlayerInfo -> її типи, малювання й візуальний стан (лише display-задача).
+// Адаптер нижче використовує імена перелічень із core/media_state.h / media_protocol.h (LinkState::Online /
+// Incompatible, media_proto::Source::Sd / Usb / Bt, PlayState::Scan / Play / Pause / Stop, BtStatus::Connected) —
+// узято з коментарів player_info.h; при розбіжності виправляти лише ці дві функції.
+// ---------------------------------------------------------------------------
+namespace pc = player_screen_cfg;
+
+static_assert(player_view::kGlyphW == pc::kGlyphBoxW && player_view::kGlyphH == pc::kGlyphBoxH,
+              "glyph size in player_view.h and player_screen_config.h must match");
+
+constexpr uint8_t kPvDirtyTitle    = 1;   // потрібно передати рядки назви
+constexpr uint8_t kPvDirtyArtist   = 2;   // ... виконавця / помилки
+constexpr uint8_t kPvDirtyProgress = 4;   // ... смуги прогресу (рядки VU)
+
+constexpr player_view::ProgressParams kPvParams = {pc::kMaxExtrapolateMs, pc::kTimeStaleMs, pc::kBackJitterSec};
+
+struct PlayerUi {
+    player_view::ErrTracker   err;
+    player_view::PosFilter    filter;
+    player_view::ProgressView prog;       // що малювалось / малюватиметься цього кадру
+    bool                      bannerShown;
+    bool                      logLinkValid;   // лог [PLAYER] лише при зміні
+    uint8_t                   logLink;
+    bool                      logViewValid;
+    uint32_t                  logView;
+};
+PlayerUi s_pv = {};
+
+// Статичні буфери: display-задача єдина, стек екрана не збільшуємо.
+char s_pvScratch[sizeof(Marquee::text)];
+char s_pvTag[pc::kTagBufBytes];
+char s_pvFit[pc::kTagBufBytes + 8];   // fitText: cap >= довжина джерела + 8
+char s_pvCount[pc::kCountBufBytes];
+char s_pvTime[pc::kTimeBufBytes];
+
+player_view::Src pvSrc(const PlayerInfo& p) {
+    switch (p.source) {
+        case media_proto::Source::Sd:  return player_view::Src::Sd;
+        case media_proto::Source::Usb: return player_view::Src::Usb;
+        case media_proto::Source::Bt:  return player_view::Src::Bt;
+        default:                       return player_view::Src::None;
+    }
+}
+
+player_view::Phase pvPhase(const PlayerInfo& p) {
+    switch (p.play) {
+        case media_proto::PlayState::Scan:  return player_view::Phase::Scan;
+        case media_proto::PlayState::Play:  return player_view::Phase::Play;
+        case media_proto::PlayState::Pause: return player_view::Phase::Pause;
+        case media_proto::PlayState::Stop:  return player_view::Phase::Stop;
+        default:                            return player_view::Phase::Idle;
+    }
+}
+
+// P3C_APPLIED: стан носія. 0 = усе гаразд; 1 = SD / USB без носія (мірор модуля тримає стару META / TRACK / TIME);
+// 2 = BT без підключеного телефона (так само лишаються старі метадані). У цих станах назва / виконавець / «n / N» /
+// прогрес не показуються, стан — «стоп»; для 1 на місці виконавця — «Немає носія».
+uint8_t playerMediaState(const PlayerInfo& p, player_view::Src src) {
+    if (src == player_view::Src::Sd && !p.sdMounted) return 1;
+    if (src == player_view::Src::Usb && !p.usbPresent) return 1;
+    if (src == player_view::Src::Bt && p.bt != media_proto::BtStatus::Connected) return 2;
+    return 0;
+}
+
+// Екран Player закрито (або модуль не Online): наступний показ починається з чистого стану (без старої помилки).
+void playerViewIdle() {
+    player_view::errReset(s_pv.err);
+    player_view::filterReset(s_pv.filter);
+    player_view::ProgressView none = {};
+    none.permille = -1;
+    s_pv.prog         = none;
+    s_pv.bannerShown  = false;
+    s_pv.logLinkValid = false;
+    s_pv.logViewValid = false;
+}
+
+// Викликається кожен кадр, поки на екрані основний екран входу Player. Оновлює marquee назви / виконавця й стан
+// прогресу; повертає, які рядки екрана змінились (kPvDirty*). Перемальовує екран сам frame().
+uint8_t playerViewUpdate(const AppStateData& s, uint32_t now) {
+    const PlayerInfo& p = s.player;
+#if PLAYER_DEBUG
+    if (!s_pv.logLinkValid || s_pv.logLink != static_cast<uint8_t>(p.link)) {
+        s_pv.logLinkValid = true;
+        s_pv.logLink      = static_cast<uint8_t>(p.link);
+        Serial.printf("[PLAYER] ui link=%u online=%d\n", static_cast<unsigned>(s_pv.logLink),
+                      p.link == LinkState::Online ? 1 : 0);
+    }
+#endif
+    if (p.link != LinkState::Online) {
+        const bool keepLog = s_pv.logLinkValid;
+        const uint8_t keepLink = s_pv.logLink;
+        playerViewIdle();
+        s_pv.logLinkValid = keepLog;   // зміну link логуємо й для Offline
+        s_pv.logLink      = keepLink;
+        return 0;
+    }
+
+    uint8_t dirty = 0;
+    const player_view::Src   src = pvSrc(p);
+    const uint8_t media = playerMediaState(p, src);   // P3C_APPLIED
+    const player_view::Phase ph = (media != 0) ? player_view::Phase::Idle : pvPhase(p);
+
+    // Назва треку; порожня (або носія немає) -> прочерк.
+    if (media != 0 || player_view::sanitizeText(p.title, s_pvScratch, sizeof(s_pvScratch)) == 0) {
+        strlcpy(s_pvScratch, ua_text::kPlayerNoTitle, sizeof(s_pvScratch));
+    }
+    if (marqueeUpdate(s_station, s_pvScratch, FontSize::XLarge, now)) dirty |= kPvDirtyTitle;
+
+    // Виконавець або короткий показ помилки модуля (реакція лише на зміну errCount).
+    const bool banner = player_view::errUpdate(s_pv.err, p.errCount, now, pc::kErrShowMs);
+    const bool notice = banner || (media == 1);   // бурштиновий рядок: помилка або «Немає носія»
+    if (banner)          strlcpy(s_pvScratch, player_view::errText(p.errCode), sizeof(s_pvScratch));
+    else if (media == 1) strlcpy(s_pvScratch, player_view::errText("no_media"), sizeof(s_pvScratch));
+    else if (media == 2) s_pvScratch[0] = '\0';
+    else                 player_view::sanitizeText(p.artist, s_pvScratch, sizeof(s_pvScratch));
+    if (marqueeUpdate(s_track, s_pvScratch, FontSize::Small, now) || notice != s_pv.bannerShown) {
+        dirty |= kPvDirtyArtist;
+    }
+    s_pv.bannerShown = notice;
+
+    // Смуга прогресу: позицію екстраполює екран (publish робиться лише при зміні дзеркала модуля).
+    const uint32_t key = player_view::trackKey(p.trackNo, src, p.title);
+    const player_view::ProgressView v =
+        player_view::makeProgress(ph, p.posSec, p.durSec, p.timeRxMs, now, s_pv.filter, key, kPvParams);
+    if (!player_view::sameProgress(v, s_pv.prog)) dirty |= kPvDirtyProgress;
+    s_pv.prog = v;
+
+#if PLAYER_DEBUG
+    const uint32_t view = (static_cast<uint32_t>(src) << 8) | (static_cast<uint32_t>(ph) << 4) | (banner ? 1u : 0u);
+    if (!s_pv.logViewValid || s_pv.logView != view) {
+        s_pv.logViewValid = true;
+        s_pv.logView      = view;
+        Serial.printf("[PLAYER] ui src=%s phase=%s err=%d\n", player_view::srcName(src), player_view::phaseName(ph),
+                      banner ? 1 : 0);
+    }
+#endif
+    return dirty;
+}
+
+// Піктограма з ASCII-арту: суцільні відрізки 'X' у рядку -> fillRect висотою 1 px.
+void drawGlyph(player_view::Glyph g, int16_t x, int16_t y, uint16_t color) {
+    const char* const* rows = player_view::glyphRows(g);
+    for (int r = 0; r < player_view::kGlyphH; ++r) {
+        const char* row = rows[r];
+        int col = 0;
+        while (col < player_view::kGlyphW) {
+            if (row[col] != 'X') {
+                ++col;
+                continue;
+            }
+            const int start = col;
+            while (col < player_view::kGlyphW && row[col] == 'X') ++col;
+            D::fillRect(static_cast<int16_t>(x + start), static_cast<int16_t>(y + r),
+                        static_cast<int16_t>(col - start), 1, color);
+        }
+    }
+}
+
+// Смуга прогресу й часи на місці VU (дані — s_pv.prog, обчислені playerViewUpdate). P3B_APPLIED: доріжка смуги
+// малюється ЗАВЖДИ (порожня, поки даних про час немає: BT після підключення, TIME ще не було, Stop / Idle);
+// замість невідомого часу — приглушене «--:--».
+void drawPlayerProgress() {
+    const player_view::ProgressView& v = s_pv.prog;
+    if (v.scanning) {
+        D::drawText(ua_text::kScanning, pc::kProgX, pc::kScanTextY, FontSize::Small, pc::kColorScan);
+        return;
+    }
+    D::fillRect(pc::kProgX, pc::kProgBarY, pc::kProgW, pc::kProgBarH, pc::kColorBarTrack);
+    if (v.hasBar) {
+        const int32_t fillW = player_view::progressFillPx(v.permille, pc::kProgW);
+        if (fillW > 0) {
+            D::fillRect(pc::kProgX, pc::kProgBarY, static_cast<int16_t>(fillW), pc::kProgBarH,
+                        v.dim ? pc::kColorBarFillDim : pc::kColorBarFill);
+        }
+    }
+    const uint16_t cTxt = (v.hasTimes && !v.dim) ? pc::kColorTime : pc::kColorTimeDim;
+    if (v.hasTimes) player_view::formatTime(v.posSec, s_pvTime, sizeof(s_pvTime));
+    else            strlcpy(s_pvTime, pc::kTimeUnknown, sizeof(s_pvTime));
+    D::drawText(s_pvTime, pc::kProgX, pc::kProgTimeY, FontSize::Small, cTxt);
+    if (v.hasBar) player_view::formatTime(v.durSec, s_pvTime, sizeof(s_pvTime));
+    else          strlcpy(s_pvTime, pc::kTimeUnknown, sizeof(s_pvTime));
+    const int32_t tw = UiFonts::textWidth(s_pvTime, FontSize::Small);
+    D::drawText(s_pvTime, static_cast<int16_t>(pc::kProgRight - tw), pc::kProgTimeY, FontSize::Small, cTxt);
+}
+
+// Основний екран Player при link == Online: рядок тега (текст + «n / N» + піктограми), назва, виконавець, прогрес.
+void drawPlayerOnline(const AppStateData& s) {
+    const PlayerInfo& p = s.player;
+    const uint8_t media = playerMediaState(p, pvSrc(p));   // P3C_APPLIED
+    const player_view::Phase ph = (media != 0) ? player_view::Phase::Idle : pvPhase(p);
+
+    // Піктограми праворуч (слот 0 — мʼют, його малює drawMain): repeat, shuffle, стан.
+    player_view::Glyph stateGlyph = player_view::Glyph::Stop;
+    uint16_t stateColor           = pc::kColorStateStop;
+    switch (ph) {
+        case player_view::Phase::Play:  stateGlyph = player_view::Glyph::Play;  stateColor = pc::kColorStatePlay;  break;
+        case player_view::Phase::Pause: stateGlyph = player_view::Glyph::Pause; stateColor = pc::kColorStatePause; break;
+        case player_view::Phase::Scan:  stateGlyph = player_view::Glyph::Scan;  stateColor = pc::kColorStateScan;  break;
+        default:                        break;
+    }
+    drawGlyph(stateGlyph, pc::glyphX(pc::kSlotState), pc::kIconY, stateColor);
+    drawGlyph(player_view::Glyph::Shuffle, pc::glyphX(pc::kSlotShuffle), pc::kIconY,
+              p.shuffle ? pc::kColorIconOn : pc::kColorIconOff);
+    drawGlyph(p.repeat == 1 ? player_view::Glyph::RepeatOne : player_view::Glyph::Repeat,
+              pc::glyphX(pc::kSlotRepeat), pc::kIconY, p.repeat != 0 ? pc::kColorIconOn : pc::kColorIconOff);
+
+    // «n / N» праворуч від тега; тег займає решту ширини до нього.
+    int16_t tagRight = pc::kCountRight;
+    if (media == 0 && player_view::formatTrackCount(p.trackNo, p.trackTotal, s_pvCount, sizeof(s_pvCount)) > 0) {
+        const int32_t cw = UiFonts::textWidth(s_pvCount, FontSize::Tiny);
+        const int16_t cx = static_cast<int16_t>(pc::kCountRight - cw);
+        D::drawText(s_pvCount, cx, ml::kTagY, FontSize::Tiny, pc::kColorCount);
+        tagRight = static_cast<int16_t>(cx - pc::kTagGap);
+    }
+    player_view::formatTag(pvSrc(p), p.bt == media_proto::BtStatus::Connected, p.btName, s_pvTag, sizeof(s_pvTag));
+    fitText(s_pvTag, s_pvFit, sizeof(s_pvFit), FontSize::Tiny, tagRight - ml::kSideMargin);
+    D::drawText(s_pvFit, ml::kSideMargin, ml::kTagY, FontSize::Tiny, ml::kColorTag);
+
+    // Назва й виконавець (marquee оновив playerViewUpdate); помилка модуля — бурштиновим на місці виконавця.
+    marqueeDraw(s_station, ml::kStationY, FontSize::XLarge, ml::kColorStation);
+    marqueeDraw(s_track, ml::kTrackY, FontSize::Small, s_pv.bannerShown ? ml::kColorAmber : c::kColorTrack);
+    drawPlayerProgress();
+}
+
+// [S2c1] Основний екран 320×240 (Radio / ExternalInput; Player — drawPlayerOnline() [P3]). Порядок шарів: смуга стану,
 // годинник | погода, розділювач, тег джерела, назва, рядок треку / «Немає зв'язку», VU, гучність (+ мʼют).
 void drawMain(const AppStateData& s, int vuLitL, int vuLitR, int peakL, int peakR) {
     const bool radio  = (s.mode == Mode::Radio);
@@ -787,6 +1017,8 @@ void drawMain(const AppStateData& s, int vuLitL, int vuLitR, int peakL, int peak
         uint16_t infoColor = c::kColorTrack;
         (void)radioInfoLine(s, infoColor);
         marqueeDraw(s_track, ml::kTrackY, FontSize::Small, infoColor);
+    } else if (player && s.player.link == LinkState::Online) {
+        drawPlayerOnline(s);   // [P3] тег / назва / виконавець / прогрес замість VU
     } else {
         D::drawText(ua_text::kSourceExternal, ml::kSideMargin, ml::kTagY, FontSize::Tiny, ml::kColorTag);
         fitText(inputName(s), name, sizeof(name), FontSize::XLarge, ml::kContentW);
@@ -795,11 +1027,13 @@ void drawMain(const AppStateData& s, int vuLitL, int vuLitR, int peakL, int peak
                                    : dc::kColorFg;   // запасний колір, якщо індекс поза таблицею
         D::drawText(name, ml::kSideMargin, ml::kStationY, FontSize::XLarge, color);
         if (player) {
-            D::drawText(ua_text::kNoLink, ml::kSideMargin, ml::kTrackY, FontSize::Small, ml::kColorAmber);
+            // [P3] Offline / Handshake — «Немає зв'язку»; Incompatible — окремий текст (обидва бурштиновим).
+            const char* why = (s.player.link == LinkState::Incompatible) ? ua_text::kIncompatible : ua_text::kNoLink;
+            D::drawText(why, ml::kSideMargin, ml::kTrackY, FontSize::Small, ml::kColorAmber);
         }
     }
 
-    drawVu(vuLitL, vuLitR, peakL, peakR);
+    if (!player) drawVu(vuLitL, vuLitR, peakL, peakR);   // [P3] на вході Player VU не малюється
 
     char vol[8];
     snprintf(vol, sizeof(vol), "%d", static_cast<int>(s.volume));
@@ -1196,6 +1430,11 @@ bool frame() {
     const bool mainScreen = !s.restarting && (s.mode == Mode::Radio || s.mode == Mode::ExternalInput);
 
     // full — потрібен повний вивід кадру (змінилось щось поза VU / marquee); інакше лише рядки [rowMin, rowMax).
+    // [P3] Позиція / мітка TIME змінюються раз на секунду й самі по собі НЕ мають перемальовувати весь кадр (повний
+    // push ~28-37 мс): екран Player екстраполює позицію сам (playerViewUpdate) і позначає лише рядки смуги прогресу.
+    // Тому ці два поля в попередньому знімку підміняються поточними перед порівнянням (s_prev далі замінюється на s).
+    s_prev.player.posSec   = s.player.posSec;
+    s_prev.player.timeRxMs = s.player.timeRxMs;
     bool full = !s_havePrev || memcmp(&s, &s_prev, sizeof(s)) != 0;
     // [S2c2c] OTA: якщо порівняно з минулим кадром змінився ЛИШЕ otaProgress — передаємо тільки рядки відсотка
     // й смуги (ssc::ota::kProgressBand*). Будь-яка сумнівність (інший режим, інші поля, відмінності в
@@ -1224,6 +1463,18 @@ bool frame() {
         if (y + h > rowMax) rowMax = y + h;
     };
     if (otaOnly) markRows(ssc::ota::kProgressBandY, ssc::ota::kProgressBandH);   // [S2c2c]
+
+    // [P3] Основний екран входу Player: marquee назви / виконавця, помилка модуля й смуга прогресу (раз на секунду
+    // позначаються лише рядки VU-смуги; решта кадру ідентична попередньому).
+    {
+        const bool playerMain = mainScreen && (s.mode == Mode::ExternalInput) && (s.inputIndex == ml::kPlayerInputIndex);
+        uint8_t pvDirty = 0;
+        if (playerMain) pvDirty = playerViewUpdate(s, now);
+        else            playerViewIdle();
+        if (pvDirty & kPvDirtyTitle)    markRows(ml::kStationY, dc::kFontXLargePx);
+        if (pvDirty & kPvDirtyArtist)   markRows(ml::kTrackY, dc::kFontSmallPx);
+        if (pvDirty & kPvDirtyProgress) markRows(ml::kVuLY, ml::kVuBandH);
+    }
 
     // [S2c1] Годинник і погода: неблокуючі знімки (раз на kClockPollMs / kWeatherPollMs), без мережі.
     if (mainScreen) {

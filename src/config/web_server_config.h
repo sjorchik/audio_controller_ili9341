@@ -139,6 +139,9 @@ constexpr int      kTraceTaskCore       = 0;
 constexpr uint8_t  kTraceTaskPriority   = 1;
 constexpr uint32_t kTraceTaskStackBytes = 4096;
 constexpr uint32_t kTraceProbeDelayMs   = 5000;  // коли один раз опитати async_tcp / сон Wi-Fi
+// [P3] P3_APPLIED: повторний друк таблиці [TASK] (стеки задач на вході Player) кожні стільки мс; 0 = лише один раз,
+// як раніше. Друкує та сама задача web_trace; при WEB_TRACE = 0 код компілюється геть.
+constexpr uint32_t kTaskTableEveryMs  = 30000;
 
 // ---------------------------------------------------------------------------
 // Перевірки на етапі компіляції
@@ -172,6 +175,7 @@ static_assert(kTraceTaskCore == 0, "web runs on core 0 (MASTER SPEC, section 5)"
 static_assert(kTraceTaskPriority >= 1 && kTraceTaskPriority <= display_cfg::kTaskPriority,
               "network/web priority must be the lowest (<= UI)");
 static_assert(kTraceTaskStackBytes >= 3072, "trace task stack too small");
+static_assert(kTaskTableEveryMs == 0 || kTaskTableEveryMs >= 1000, "task table period too short");
 static_assert(kOtaErrorBufBytes >= 16 && kOtaReasonBufBytes >= 32, "OTA message buffers too small");
 
 }  // namespace web_cfg

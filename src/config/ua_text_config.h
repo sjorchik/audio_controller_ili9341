@@ -41,4 +41,29 @@ constexpr const char* kSeparator     = " · ";             // зарезерво
 constexpr const char* kSourceExternal = "Вхід";           // тег джерела для Computer / Aux / Player
 constexpr const char* kNoLink         = "Немає зв'язку";  // Player (заглушка до інтеграції media-модуля)
 
+// [P3] Екран Player (P3_APPLIED): тег джерела, тексти станів, помилки модуля (код ERR -> текст).
+// Три крапки в «Сканування...» — ASCII: U+2026 у шрифтах немає. Невідомий код ERR — kPlayerErrGeneric.
+constexpr const char* kPlayerTagNone = "Player";   // джерело none
+constexpr const char* kPlayerTagSd   = "SD";
+constexpr const char* kPlayerTagUsb  = "USB";
+constexpr const char* kPlayerTagBt   = "BT";       // далі «BT <імʼя>» лише при bt = connected
+constexpr const char* kPlayerNoTitle = "-";        // порожня назва треку
+constexpr const char* kScanning      = "Сканування...";
+constexpr const char* kIncompatible  = "Несумісна версія модуля";   // link == Incompatible (припущення планувальника)
+constexpr const char* kPlayerErrGeneric = "Помилка";
+
+struct PlayerErrText {
+    const char* code;   // перше поле кадру ERR (UART_CONTRACT.md, розд. 5)
+    const char* text;
+};
+constexpr PlayerErrText kPlayerErr[] = {
+    {"no_media",       "Немає носія"},
+    {"read_fail",      "Помилка читання"},
+    {"decode_fail",    "Помилка декодування"},
+    {"too_many_files", "Забагато файлів"},
+    {"bad_state",      "Недоступно зараз"},
+    {"bt_fail",        "Помилка Bluetooth"},
+};
+constexpr size_t kPlayerErrCount = sizeof(kPlayerErr) / sizeof(kPlayerErr[0]);
+
 }  // namespace ua_text
