@@ -114,6 +114,20 @@ constexpr const char* kGeocodeUrlFmt =
 constexpr int kTaskCore = 0;
 constexpr uint8_t kTaskPriority = 1;
 constexpr uint32_t kTaskStackBytes = 10240;
+
+// [P7] true: стек задачі weather (kTaskStackBytes) виділяється в PSRAM (внутрішня RAM на радіо
+// майже вся зайнята; запас оновлення погоди крихітний). Невдача виділення -> автоматичне повернення
+// до внутрішнього стека з рядком у лозі. false = стара поведінка (стек у внутрішній RAM).
+// ОБМЕЖЕННЯ ESP-IDF: задача зі стеком у PSRAM не може сама писати / стирати флеш (NVS тощо);
+// запис місця в NVS виконує одноразова задача wx_nvs (див. нижче).
+constexpr bool kTaskStackInPsram = true;
+
+// [P7] Одноразова задача запису місця в NVS (ВНУТРІШНІЙ стек; живе лише на час запису).
+// Створюється задачею weather лише коли її стек у PSRAM. Ядро й пріоритет — як у weather.
+constexpr uint32_t kNvsTaskStackBytes = 3072;
+constexpr uint8_t kNvsTaskPriority = 1;
+// Скільки weather чекає завершення запису, мс (далі йде без очікування; запис довершиться сам).
+constexpr uint32_t kNvsTaskWaitMs = 2000;
 constexpr uint8_t kQueueLen = 2;
 
 // Максимальне очікування м'ютекса в геттерах (геттери не блокують надовго).

@@ -28,6 +28,8 @@
 //   до ініціалізації аудіо; HIGH ставить лише AppController (powerOnTransition()).
 
 #include <Arduino.h>
+
+#include "config/task_stack_config.h"
 #include <LittleFS.h>
 
 #include <esp_ota_ops.h>
@@ -338,6 +340,9 @@ static void initStationStoreTest() {
 #endif
 #endif
 }
+
+// [P7] Стек loopTask (Arduino): 8192 -> mem_cfg::kLoopTaskStackBytes. Макрос діє на всю збірку.
+SET_LOOP_TASK_STACK_SIZE(mem_cfg::kLoopTaskStackBytes);
 
 void setup() {
 #if FEATURE_AMP_STANDBY

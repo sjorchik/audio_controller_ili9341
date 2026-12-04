@@ -20,6 +20,7 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <esp_idf_version.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -220,6 +221,63 @@ void persistLocation() {
         }
     }
     prefs.end();
+}
+
+// --- [P7] Стек задачі в PSRAM + запис NVS з одноразової задачі ----------------------------------
+// Задача "weather" може мати стек у PSRAM (weather_cfg::kTaskStackInPsram). Така задача НЕ може сама
+// писати у флеш (ESP-IDF: під час запису кеш вимкнено, а стек у PSRAM недоступний). Тому NVS-запис
+// місця (persistLocation) тоді виконує одноразова задача "wx_nvs" з внутрішнім стеком; weather чекає
+// її завершення (<= kNvsTaskWaitMs). Читання NVS (loadLocationFromNvs) іде з begin() ще до старту задачі.
+bool s_taskStackInPsram = false;
+std::atomic<bool> s_nvsJobDone{true};
+
+void nvsTaskMain(void* /*arg*/) {
+    persistLocation();
+    s_nvsJobDone.store(true);
+    vTaskDelete(nullptr);
+}
+
+// Лише з задачі "weather". Поведінка для зовнішнього світу не змінюється.
+void persistLocationFromTask() {
+    if (!s_taskStackInPsram) {
+        persistLocation();  // стек внутрішній: як було
+        return;
+    }
+    if (!s_nvsJobDone.exchange(false)) {
+        WX_LOG("nvs task still busy, will retry");
+        s_locDirty.store(true);
+        return;
+    }
+    const BaseType_t ok = xTaskCreatePinnedToCore(nvsTaskMain, "wx_nvs", cfg::kNvsTaskStackBytes, nullptr,
+                                                  cfg::kNvsTaskPriority, nullptr, cfg::kTaskCore);
+    if (ok != pdPASS) {
+        s_nvsJobDone.store(true);
+        WX_LOG("nvs task create failed, will retry");
+        s_locDirty.store(true);
+        return;
+    }
+    const uint32_t t0 = millis();
+    while (!s_nvsJobDone.load() && millis() - t0 < cfg::kNvsTaskWaitMs) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (!s_nvsJobDone.load()) WX_LOG("nvs task not finished in %u ms", static_cast<unsigned>(cfg::kNvsTaskWaitMs));
+}
+
+// Створює задачу weather: стек у PSRAM (якщо дозволено), інакше / при невдачі — у внутрішній RAM.
+// Сигнатура як у xTaskCreatePinnedToCore.
+BaseType_t createWeatherTask(TaskFunction_t fn, const char* name, uint32_t stackBytes, void* arg,
+                             UBaseType_t prio, TaskHandle_t* out, BaseType_t core) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    if (cfg::kTaskStackInPsram) {
+        s_taskStackInPsram = true;  // до створення: задача може одразу піти в persist
+        const BaseType_t r = xTaskCreatePinnedToCoreWithCaps(fn, name, stackBytes, arg, prio, out, core,
+                                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (r == pdPASS) return r;
+        WX_LOG("psram stack alloc failed, falling back to internal stack");
+    }
+#endif
+    s_taskStackInPsram = false;
+    return xTaskCreatePinnedToCore(fn, name, stackBytes, arg, prio, out, core);
 }
 
 // --- Умови запиту -------------------------------------------------------------------------------
@@ -682,7 +740,7 @@ void taskMain(void* /*arg*/) {
         }
 
         if (s_locDirty.exchange(false)) {
-            persistLocation();
+            persistLocationFromTask();  // [P7]
             failCount = 0;
             nextRefreshAt = millis();
             refreshPending = s_locSetFlag.load();
@@ -764,7 +822,7 @@ bool WeatherService::begin() {
     publishNameLocked();
     loadLocationFromNvs();
 
-    const BaseType_t ok = xTaskCreatePinnedToCore(taskMain, "weather", cfg::kTaskStackBytes, nullptr,
+    const BaseType_t ok = createWeatherTask(taskMain, "weather", cfg::kTaskStackBytes, nullptr,
                                                   cfg::kTaskPriority, &s_task, cfg::kTaskCore);
     if (ok != pdPASS) {
         s_task = nullptr;
@@ -772,7 +830,8 @@ bool WeatherService::begin() {
         return false;
     }
     s_started = true;
-    WX_LOG("started (core %d, prio %u, stack %u)", cfg::kTaskCore, static_cast<unsigned>(cfg::kTaskPriority),
+    WX_LOG("started (core %d, prio %u, %s stack %u)", cfg::kTaskCore, static_cast<unsigned>(cfg::kTaskPriority),
+           s_taskStackInPsram ? "psram" : "internal",
            static_cast<unsigned>(cfg::kTaskStackBytes));
     return true;
 }
