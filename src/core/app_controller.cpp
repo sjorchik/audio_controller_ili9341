@@ -231,6 +231,7 @@
 #include "config/player_config.h"    // [P2]
 #include "core/media_link.h"          // [P2] MediaLink (команди Player)
 #include "core/player_logic.h"         // [P2]
+#include "core/player_settings.h"      // [P5a] налаштування плеєра (NVS `mp`, пауза після лінку)
 #include "core/player_bridge.h"        // [P2] MediaState -> PlayerInfo
 #include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(); [P6] 1 = Computer, 2 = Aux, 3 = Плеєр — усі через line_path
 // [Prompt 25] Рівень виходу декодера по станціях (Station::levelDb). startStream() — ЄДИНЕ місце
@@ -1810,9 +1811,40 @@ void applyPlayerLinkOnly(AppStateData& s, void* c) {
     s.player.link = l;
 }
 
+// [P5a] Налаштування плеєра: запис NVS `mp` (з задачі AppController, внутрішній стек) і ОДНА пауза після того, як лінк
+// модуля став Online, якщо активний вхід не Player (або standby) і модуль грає. Логіка — player_settings::gateStep (тести на ПК).
+player_settings::PauseGate s_pauseGate = {0, false, 0};
+
+void playerSettingsTick() {
+    const uint32_t now = millis();
+    PlayerSettings::flushIfDue(now);
+    const uint32_t epoch = PlayerSettings::onlineEpoch();
+    const bool online = MediaLink::linkState() == LinkState::Online;
+    static uint32_t s_loggedEpoch = 0;  // [P5a diag]
+    if (epoch != s_loggedEpoch) {
+        s_loggedEpoch = epoch;
+        Serial.printf("[PSET] link up #%lu: initial skip=0x%02X (0xFF = nothing to send)\n", static_cast<unsigned long>(epoch),
+                      static_cast<unsigned>(PlayerSettings::lastInitialSkip()));
+    }
+    if (!player_settings::gateWantsState(s_pauseGate, epoch, online)) {
+        return;
+    }
+    media_proto::PlayState play = media_proto::PlayState::Idle;
+    MediaState* ms = mediaStateBuf();
+    if (ms != nullptr && MediaLink::getState(*ms)) {
+        play = ms->play;
+    }
+    const bool onPlayer = (s_input == inputs_cfg::kPlayer) && !logicallyStandby();
+    if (player_settings::gateStep(s_pauseGate, now, epoch, online, onPlayer, play, player_settings_cfg::kPauseWaitMs)) {
+        const bool ok = MediaLink::pause();
+        PLAYER_LOG("pause after link up (%s)\n", ok ? "sent" : "not queued");
+    }
+}
+
 // Міст MediaLink -> AppStateData::player. На вході Player — повний стан, коли змінилось дзеркало (rev);
 // на інших входах — лише link (і одноразове очищення решти після виходу з Player). Викликати під s_lock.
 void syncPlayerState(bool force) {
+    playerSettingsTick();  // [P5a]
     const bool onPlayer = (s_input == inputs_cfg::kPlayer) && !logicallyStandby();
     if (!onPlayer) {
         LinkState link = MediaLink::linkState();
@@ -2545,6 +2577,7 @@ void beginRestart(bool external = false) {
     }
     ampRequestOff();  // ПІСЛЯ applyHardwareMute(), як у enterStandby()
     lineRelease();    // [Prompt 47c] прохід замʼючено (restarting() у desiredMute()), звільняємо ресурси
+    PlayerSettings::flush();  // [P5a] налаштування плеєра (NVS `mp`) теж із дебаунсом
     // Остання зміна гучності/входу могла не дійти до NVS (запис із дебаунсом) — скидаємо зараз.
     persist();
     SettingsStore::flush();

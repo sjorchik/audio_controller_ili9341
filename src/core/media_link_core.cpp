@@ -231,7 +231,10 @@ void MediaLinkCore::enterOnline(uint32_t now) {
         cmdLvl(LvlSlot::Sd, iv.lvlSdDb),
         cmdLvl(LvlSlot::Usb, iv.lvlUsbDb),
     };
-    for (const Command& c : set) {
+    // [P5a] skip: біт i = не слати i-ту команду набору (порядок як у set[]).
+    for (size_t i = 0; i < sizeof(set) / sizeof(set[0]); ++i) {
+        if ((iv.skip & (1u << i)) != 0) continue;
+        const Command& c = set[i];
         if (!validateCommand(c) || !push(c)) logf("initial value rejected (type %d)", static_cast<int>(c.type));
     }
 }

@@ -72,7 +72,7 @@ constexpr uint32_t kTaskLockMs = 20;        // очікування м'ютек�
 constexpr uint32_t kDebugFrameLogCount = 24;   // перші N кадрів (rx і tx разом) друкуються в лог
 constexpr uint32_t kBadLogPeriodMs = 5000;     // зведення «погані кадри» — не частіше за цей період
 constexpr size_t kTestConsoleLineMax = 160;    // MEDIA_LINK_TEST: довжина рядка консолі
-constexpr uint8_t kLogQueueLen = 8;            // рядки логу з-під м'ютекса друкуються вже поза ним
+constexpr uint8_t kLogQueueLen = 16;            // рядки логу з-під м'ютекса друкуються вже поза ним
 constexpr size_t kLogLineMax = 128;
 
 static_assert(kMaxFrameBytes <= 255, "contract: frame <= 255 bytes");

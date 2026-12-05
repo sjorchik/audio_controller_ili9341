@@ -53,6 +53,7 @@
 #include "core/settings.h"
 #include "input/ir_rc5.h"         // [Prompt 15] мапа кодів (прямі виклики лише для даних)
 #include "net/web_api_common.h"   // [Prompt 18] registerDevCors()
+#include "net/web_api_media_settings.h"  // [P5a] registerMediaSettingsRoutes()
 #include "net/web_api_media.h"    // [P4a] registerMediaPlayerRoutes()
 #include "net/web_api_player.h"   // [Prompt 18] registerPlayerRoutes()
 #include "net/web_api_system.h"   // [Prompt 18] registerSystemRoutes()
@@ -1533,6 +1534,7 @@ void registerRoutes(AsyncWebServer& server) {
     // [Prompt 18] Команди керування, система, dev-CORS (нові файли net/web_api_*).
     web_api::registerDevCors(server);
     // [P4a] ПЕРЕД registerPlayerRoutes(): його POST "/api/player/*" інакше перехопить /api/player/cmd тощо.
+    registerMediaSettingsRoutes(server);  // [P5a] теж ПЕРЕД registerPlayerRoutes()
     registerMediaPlayerRoutes(server);
     registerPlayerRoutes(server);  // [P48a]
     registerSystemRoutes(server);

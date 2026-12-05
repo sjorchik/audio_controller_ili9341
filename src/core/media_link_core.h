@@ -43,6 +43,17 @@ public:
         int8_t lvlBtDb;       // -40..0
         int8_t lvlSdDb;
         int8_t lvlUsbDb;
+        // [P5a] Біти «НЕ слати це значення» (null у налаштуваннях). 0 = слати всі сім (поведінка P1).
+        uint8_t skip;
+        enum Skip : uint8_t {
+            kSkipShuf = 1u << 0,
+            kSkipRep = 1u << 1,
+            kSkipScope = 1u << 2,
+            kSkipAutostart = 1u << 3,
+            kSkipLvlBt = 1u << 4,
+            kSkipLvlSd = 1u << 5,
+            kSkipLvlUsb = 1u << 6,
+        };
     };
     typedef bool (*InitialValuesFn)(InitialValues& out, void* ctx);  // false = немає що слати
 

@@ -74,7 +74,7 @@ E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10
 ### 1.3. Профілі входів
 
 Пристрій має **4 логічні входи**: `0` = радіо (WiFi Radio), `1` = Computer, `2` = Aux, `3` = Player
-(заглушка до інтеграції media-модуля: звуку немає). Налаштування звуку
+(media-модуль: SD / USB / Bluetooth, §18; налаштування — §19). Налаштування звуку
 зберігаються в NVS **окремо для кожного входу**: профіль входу = `{гучність, пресет EQ (підсилення кожної смуги, §11), баланс, чутливість VU}`.
 Бас / дискант / gain / loudness не існують (див. §14). Мʼют (`mute`) глобальний і в профіль не входить.
 Чутливість VU (V2, §15) впливає лише на показ індикатора рівня, не на звук.
@@ -664,6 +664,8 @@ curl -X POST --data-binary @firmware.bin -H "Content-Type: application/octet-str
 | POST | `/api/player/{play,pause,stop,toggle,next,prev}`, `/api/player/station` | §4 |
 | GET | `/api/player` | §18 |
 | POST | `/api/player/cmd`, `/api/player/source`, `/api/player/shuffle`, `/api/player/repeat` | §18 |
+| GET / POST | `/api/player/settings` | §19 |
+| POST | `/api/player/bt` | §19 |
 | GET / POST | `/api/stations`; PUT / DELETE `/api/stations/{index}`; POST `/api/stations/move`, `/api/stations/import`; GET `/api/stations/export` | §5 |
 | GET | `/api/ir/actions`, `/api/ir/map`, `/api/ir/learn/status` | §6 |
 | POST | `/api/ir/map/import`, `/api/ir/learn`, `/api/ir/learn/confirm-overwrite`, `/api/ir/learn/cancel` | §6 |
@@ -1221,3 +1223,83 @@ POST /api/player/cmd      {"cmd":"next"}  (без модуля) -> 409 {"ok":fal
 
 Те саме, що роблять кнопки пристрою на вході Player (ті самі виклики до модуля); різниця — веб-запит повертає причину
 відмови, а кнопка лише пише її в лог.
+
+## 19. Налаштування media-плеєра і Bluetooth: `/api/player/settings`, `/api/player/bt` (P5a)
+
+Налаштування, які пристрій **зберігає сам** (окремий простір NVS `mp`) і **відправляє модулю після кожного рукостискання**
+(`HELLO` → `READY`): модуль не зберігає рівні (після його перезавантаження всі `lvl` = 0 дБ), а `AUTOSTART` має власне
+значення в його NVS. Значення `null` = «не встановлено»: пристрій **нічого не шле** модулю, той лишається зі своїм значенням.
+Налаштування діють **на всіх входах і в standby**: вхід Player не потрібен. Shuffle / repeat / scope тут не зберігаються.
+
+### 19.1. `GET /api/player/settings`
+
+Завжди `200`, `Cache-Control: no-store`:
+
+```json
+{"autostart":true,"lvl":{"sd":-6,"usb":null,"bt":-10},"lvlMin":-40,"lvlMax":0}
+```
+
+| Поле | Тип | Значення |
+|---|---|---|
+| `autostart` | bool \| null | `true` — модуль після завантаження сам відновлює останнє джерело й трек; `false` — стартує з `src=off` |
+| `lvl.sd` / `lvl.usb` / `lvl.bt` | ціле \| null | цифрове послаблення виходу модуля для джерела, дБ, `lvlMin..lvlMax`, крок 1; діє, коли це джерело активне |
+| `lvlMin` / `lvlMax` | ціле | межі (зараз `-40` / `0`); верхню межу може бути знижено в прошивці без зміни API |
+
+**Рівень.** Верхня межа `0` не обмежена програмно (рішення власника). Прямий вихід PCM5102 на вхід PCM1808 без дільника
+ще не проходив ступінчастий тест рівня: починайте з низьких значень (−30…−20) і піднімайте обережно.
+
+### 19.2. `POST /api/player/settings`
+
+Часткове оновлення: хоча б одне з полів; невказані поля не змінюються. `null` очищає значення.
+
+```json
+{"autostart":false}
+{"lvl":{"sd":-12}}
+{"autostart":true,"lvl":{"usb":-6,"bt":null}}
+```
+
+Відповідь успіху — `200 {"ok":true}`. Значення **завжди** зберігається (NVS пишеться з дебаунсом ≈ 1,5 с). Якщо `link` у
+`GET /api/player` = `online`, змінені значення одразу йдуть модулю (`AUTOSTART,<0|1>`, `LVL,<джерело>,<N>`); інакше їх буде
+відправлено після наступного рукостискання — відповідь однаково `ok`. Модуль команди не підтверджує.
+
+Помилки (формат §1.1; розбір суворий, перша знайдена помилка за порядком у тілі):
+
+- `400`: `no_body`; `invalid_json` (синтаксис, **дублікат ключа** на будь-якому рівні, сміття після обʼєкта);
+  `unknown_field` (`field` = `"unknown"`: будь-який ключ, крім `autostart` і `lvl`, а всередині `lvl` — крім `sd` / `usb` / `bt`);
+  `missing_field` (порожній обʼєкт `{}` або `"lvl":{}`); `invalid_value` (`field` = `autostart` / `lvl` / `lvl.sd` …:
+  не bool, не ціле — рядок, дріб, експонента, масив); `out_of_range` (`field` = `lvl.sd` …: ціле поза `lvlMin..lvlMax`).
+- `413 body_too_large`.
+- `409`: `ota_in_progress`, `ir_learn_active`. **`standby` не повертається.**
+
+### 19.3. `POST /api/player/bt`
+
+Тіло `{"action":"pair"}` або `{"action":"forget"}` (рівно один ключ). Відповідь `200 {"ok":true}` означає лише «команду
+поставлено в чергу» (`BTPAIR` / `BTFORGET`); результат — у `bt` наступного `GET /api/player` (`pairing` / `connected` /
+`disconnected`). Вхід Player **не потрібен**, але лінк має бути `online`.
+
+Модуль помилку `ERR bad_state` надсилає асинхронно, тому пристрій перевіряє умови **заздалегідь за дзеркалом модуля**:
+
+- `409 link_not_online` — `link` не `online` (обидві дії);
+- `409 not_bt_source` — `pair`, коли активне джерело модуля не `bt` (контракт: `BTPAIR` діє лише при `src=bt`);
+- `409 bt_busy` — `pair`, коли телефон уже підключений (спершу `forget`).
+
+`forget` діє в будь-якому стані модуля (стирає збережений телефон і ключі зв'язку).
+Помилки тіла — як у §19.2 (`field` = `action`). `503 busy` — черга команд до модуля заповнена.
+
+### 19.4. Пауза після холодного старту
+
+Коли лінк модуля стає `online` (старт S3 або перезапуск модуля), а активний вхід **не Player** або пристрій у standby,
+і модуль **грає** (`play` / `scan`), пристрій шле `PAUSE` один раз (протягом 3 с після появи лінку, чекаючи на перший
+стан модуля). Якщо активний вхід — Player, нічого не робиться (автостарт за налаштуванням). У `idle` / `pause` / `stop`
+`PAUSE` не шлеться (інакше `ERR bad_state`).
+
+Приклади (`curl`):
+
+```
+curl -s http://192.168.0.108/api/player/settings
+curl -s -X POST http://192.168.0.108/api/player/settings -H "Content-Type: application/json" -d '{"autostart":false,"lvl":{"sd":-12}}'
+curl -s -X POST http://192.168.0.108/api/player/settings -d '{"lvl":{"sd":-41}}'
+   -> 400 {"ok":false,"error":"out_of_range","field":"lvl.sd"}
+curl -s -X POST http://192.168.0.108/api/player/bt -d '{"action":"pair"}'
+   -> 409 {"ok":false,"error":"not_bt_source"}   (активне джерело модуля не bt)
+```

@@ -54,6 +54,7 @@
 #include "core/events.h"
 #include "core/settings.h"       // [Prompt 6] ДОДАНО
 #include "core/settings_test.h"  // [Prompt 6] ДОДАНО
+#include "core/player_settings.h"  // [P5a] ДОДАНО
 #include "core/media_link.h"  // [P1] ДОДАНО
 #include "core/time_service.h"  // [S2a] ДОДАНО
 #include "core/weather_service.h"  // [S2b] ДОДАНО
@@ -268,6 +269,7 @@ static void initWeather() {
 
 // [P1] ДОДАНО: лінк з media-модулем (UART1 + задача media_link). Нічого не блокує; без модуля стан Offline.
 static void initMediaLink() {
+    PlayerSettings::begin();  // [P5a] NVS `mp` + провайдер початкових значень (ДО MediaLink::begin())
     if (!MediaLink::begin()) {
         Serial.println("[MAIN] Media link init failed");
     }
