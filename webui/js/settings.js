@@ -18,6 +18,8 @@
   const CTRL = /[\u0000-\u001f\u007f]/;
   const MODES = { OtaUpdate: 'Іде оновлення прошивки', IrLearn: 'Іде навчання пульта', WifiSetup: 'Пристрій налаштовує Wi-Fi' };
   const isNum = (n) => typeof n === 'number' && isFinite(n);
+  const PLAYER_INPUT = 3;     // P4b: вхід Player (inputs_cfg::kPlayer); VU на екрані плеєра немає, тож повзунок чутливості для нього приховано
+  const WX_LOW_MEM_TEXT = 'Недостатньо памʼяті на цьому вході \u2014 спробуйте ще раз або перемкніть пристрій на інший вхід (на радіо вільної памʼяті найменше).';
 
   let st = null;              // /api/status
   let cfg = null;             // /api/settings (збережені значення)
@@ -144,9 +146,10 @@
     };
     zero.addEventListener('click', () => r.set(0));
     box.addEventListener('change', () => toggleInput(i, box.checked));
+    r.sens = el('div', { class: 'param-row' }, input, out, zero);   // P4b: блок повзунка VU (для Player приховується)
     r.wrap = el('div', { class: 'param in-row', hidden: true },
       el('label', { class: 'switch' }, box, name),
-      el('div', { class: 'param-row' }, input, out, zero),
+      r.sens,
       note);
     ui.inputsList.append(r.wrap);
     return r;
@@ -175,6 +178,8 @@
         setAttr(r.input, 'step', vu.stepDb);
         if (!r.ctl.held()) { r.input.value = vu.vals[i]; setText(r.out, fmtVu(vu.vals[i])); }
       }
+      const player = i === PLAYER_INPUT;                // P4b: профіль і NVS не чіпаємо, повзунок лише не показуємо
+      r.sens.hidden = player;
       const off = !vu || sensLocked(i);
       r.input.disabled = off;
       r.zero.disabled = off;
@@ -183,8 +188,9 @@
       const notes = [];
       if (radio) notes.push('Радіо завжди доступне.');
       else if (!avail) notes.push('Вхід апаратно недоступний.');
-      if (vu && !active) notes.push('Не активний вхід: чутливість діє після перемикання на нього.');
-      if (sensLocked(i)) notes.push('У режимі очікування чутливість активного входу не змінюється.');
+      if (player) notes.push('Для плеєра VU не показується, тож чутливість не налаштовується.');
+      if (vu && !active && !player) notes.push('Не активний вхід: чутливість діє після перемикання на нього.');
+      if (sensLocked(i) && !player) notes.push('У режимі очікування чутливість активного входу не змінюється.');
       setText(r.note, notes.join(' '));
       r.note.hidden = !notes.length;
     });
@@ -343,7 +349,7 @@
       const d = e.data || {};
       if (e.status === 409 && e.code === 'busy') return 'Пошук уже триває. Дочекайтесь результату й спробуйте ще раз.';
       if (e.status === 409 && e.code === 'no_results') return 'Немає результатів для вибору. Виконайте пошук ще раз.';
-      if (e.status === 503 && e.code === 'busy') return 'Сервіс погоди ще не готовий. Спробуйте за кілька секунд.';
+      if (e.status >= 500) return WX_LOW_MEM_TEXT;      // P4b: 5xx (зокрема 503 busy) у пошуку міста = майже завжди нестача памʼяті
       if (e.code === 'out_of_range' && d.field === 'index') return 'Список міст застарів. Виконайте пошук ще раз.';
       if (e.code === 'out_of_range' && d.field === 'query') {
         return 'Запит має бути від ' + (isNum(d.min) ? d.min : 1) + ' до ' + (isNum(d.max) ? d.max : CONFIG.weatherQueryMaxBytes) + ' байт.';
@@ -442,7 +448,10 @@
           if (list.length) wxCands = list; else setWxMsg('Нічого не знайдено.');
           break;
         }
-        if (r.state === 'error') { setWxMsg('Пошук не вдався: ' + (weatherErrorUk(r.error) || 'невідома помилка.'), true); break; }
+        if (r.state === 'error') {
+          setWxMsg(r.error === 'low_memory' ? WX_LOW_MEM_TEXT : 'Пошук не вдався: ' + (weatherErrorUk(r.error) || 'невідома помилка.'), true);
+          break;
+        }
         if (Date.now() - t0 >= CONFIG.weatherSearchTimeoutMs) { setWxMsg('Пошук триває надто довго. Спробуйте ще раз.', true); break; }
       }
     } catch (e) {

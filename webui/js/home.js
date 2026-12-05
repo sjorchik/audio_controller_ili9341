@@ -23,6 +23,8 @@
     stCount: g('st-count'), stRefresh: g('st-refresh'), stSearch: g('st-search'), stList: g('st-list'), stEmpty: g('st-empty'),
   };
 
+  const mediaCard = window.MediaPlayerCard || null;   // P4b: картка плеєра media-модуля (js/player.js)
+
   let st = null;                 // останній /api/status
   let stations = [];             // останній /api/stations
   let rows = [];                 // [{li, btn, key, index}]
@@ -38,6 +40,7 @@
   /* ---------- Стан ---------- */
   const isStandby = () => !!st && (st.standby === true || st.mode === 'Standby');
   const isRadio = () => !!st && st.input === 0;
+  const isMediaPlayer = () => !!st && !!mediaCard && st.input === mediaCard.inputIndex;   // P4b
   /* Що відкрито на екрані пристрою (P50a: status.menuContext при mode === 'Menu'). Невідоме значення = «меню». */
   const MENU_TEXT = {
     StationList: 'На пристрої відкрито список станцій.',
@@ -118,6 +121,7 @@
     const lock = lockKind();
     const standby = isStandby();
     const radio = isRadio();
+    const media = isMediaPlayer();         // P4b
     const locked = lock !== null;
 
     renderBanners(lock);
@@ -127,7 +131,7 @@
     ui.live.hidden = standby;
     ui.grpPlayer.hidden = !radio;          // W1: плеєр і станції — лише на вході WiFi Radio,
     ui.grpStations.hidden = !radio;        //     на інших входах замість них картка-підказка
-    ui.cardHint.hidden = radio;
+    ui.cardHint.hidden = radio || media;   // P4b: на вході Player замість підказки — картка плеєра
     if (wasHidden && !standby && radio) requestAnimationFrame(() => { measureMarquee(ui.name); measureMarquee(ui.track); });
     ui.power.disabled = lock === 'ota' || lock === 'irlearn' || lock === 'offline' || lock === 'loading';
     setAttr(ui.power, 'aria-pressed', !standby);
@@ -137,6 +141,9 @@
     ui.grpStations.disabled = locked || !radio;
     ui.grpVolume.disabled = locked;
     ui.grpInput.disabled = locked;
+    if (mediaCard) {                       // P4b: опитування GET /api/player лише поки картка видима й звʼязок із пристроєм є
+      mediaCard.update({ active: media && !standby, locked, pollPaused: lock === 'offline' || lock === 'ota' });
+    }
 
     // --- Плеєр ---
     renderStreamBadge();

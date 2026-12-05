@@ -412,3 +412,20 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .card-flush .kv td:first-child{padding-left:var(--sp-4)}
 .card-flush .kv td:last-child{padding-right:var(--sp-4)}
 @media (max-width:599px){.danger-zone .station-actions .btn{width:100%}}
+
+/* --- Головна: картка «Плеєр» media-модуля (P4b). Лише додавання; токени W1. --- */
+.mp-src{margin-bottom:var(--sp-4)}
+.mp-src button:disabled{opacity:.5;cursor:not-allowed}
+.mp-title{font-size:clamp(1.4rem,5vw,1.9rem);font-weight:700;line-height:1.2;overflow-wrap:anywhere;overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+.mp-artist{margin-top:var(--sp-1);min-height:1.45em;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-count{margin-top:var(--sp-1)}
+.mp-prog{margin-top:var(--sp-4)}
+.mp-times{display:flex;justify-content:space-between;gap:var(--sp-3);margin-top:var(--sp-2);color:var(--muted);font-size:var(--fs-s)}
+.mp-prog.is-paused .progress>i{opacity:.55}
+.mp-msg{margin-top:var(--sp-3)}
+.mp-msg.is-warn{color:var(--warn);font-size:var(--fs-s)}
+.mp-err{margin-top:var(--sp-3);color:var(--warn);font-size:var(--fs-s)}
+.mp .transport .btn-lg{border-radius:50%}
+.mp-modes{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-3);margin-top:var(--sp-4)}
+.mp-modes .btn{flex:1 1 auto}

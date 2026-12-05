@@ -98,6 +98,36 @@
           </div>
         </fieldset>
 
+        <!-- P4b: картка media-плеєра (SD / USB / BT); показується лише на вході Player, керує нею js/player.js -->
+        <fieldset id="grp-mplayer" class="group card mp" hidden>
+          <legend class="visually-hidden">Плеєр</legend>
+          <div class="card-head">
+            <h2 class="card-title">Плеєр</h2>
+            <span id="mp-link" class="badge badge-muted">…</span>
+          </div>
+          <div id="mp-src" class="seg chips mp-src" role="radiogroup" aria-label="Джерело"></div>
+          <div id="mp-meta" class="mp-meta" hidden>
+            <div id="mp-title" class="mp-title">—</div>
+            <div id="mp-artist" class="mp-artist"></div>
+            <div id="mp-count" class="mp-count hint num" hidden></div>
+          </div>
+          <div id="mp-prog" class="mp-prog" hidden>
+            <div id="mp-bar" class="progress" role="progressbar" aria-label="Прогрес відтворення" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><i id="mp-fill"></i></div>
+            <div class="mp-times num"><span id="mp-pos">--:--</span><span id="mp-dur">--:--</span></div>
+          </div>
+          <p id="mp-msg" class="mp-msg hint" role="status" hidden></p>
+          <p id="mp-err" class="mp-err" role="status" hidden></p>
+          <div class="transport">
+            <button id="mp-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередній трек" data-icon="prev"></button>
+            <button id="mp-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
+            <button id="mp-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступний трек" data-icon="next"></button>
+          </div>
+          <div class="mp-modes">
+            <button id="mp-shuf" class="btn" type="button" aria-pressed="false" aria-label="Випадковий порядок: вимкнено">⇄ Shuffle</button>
+            <button id="mp-rep" class="btn" type="button" aria-pressed="false" aria-label="Повтор: вимкнено">↻ Repeat</button>
+          </div>
+        </fieldset>
+
         <fieldset id="grp-stations" class="group card">
           <legend class="visually-hidden">Станції</legend>
           <div class="card-head">
@@ -119,6 +149,7 @@
 
 <script src="/js/common.js"></script>
 <script src="/js/nav.js"></script>
+<script src="/js/player.js"></script>
 <script src="/js/home.js"></script>
 </body>
 </html>
