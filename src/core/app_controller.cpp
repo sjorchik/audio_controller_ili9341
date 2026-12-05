@@ -3013,6 +3013,77 @@ WebCmdResult execWebCommandLocked(const WebCommand& c, const char*& why) {
             break;
         }
 
+        // [P4a] media-плеєр з вебу: ті самі виклики MediaLink, що в кнопок Player (playerCommand / playerCycleSource),
+        // але з відповіддю клієнту. Лише на вході Player і при зв'язку Online (інакше 409 з причиною). false від
+        // MediaLink (черга команд повна / мютекс зайнятий) -> Busy (503). Модуль не підтверджує команду:
+        // Ok = прийнято в чергу відправки.
+        case WebCmdType::MediaCmd:
+        case WebCmdType::MediaSource:
+        case WebCmdType::MediaShuffle:
+        case WebCmdType::MediaRepeat: {
+            if (s_mode == Mode::WifiSetup) {
+                why = "wifi_setup";
+                return WebCmdResult::NotAllowed;
+            }
+            if (s_input != inputs_cfg::kPlayer) {
+                why = "not_player_input";
+                return WebCmdResult::NotAllowed;
+            }
+            if (MediaLink::linkState() != LinkState::Online) {
+                why = "link_not_online";
+                return WebCmdResult::NotAllowed;
+            }
+            bool queued = false;
+            const char* what = "?";
+            switch (c.type) {
+                case WebCmdType::MediaCmd:
+                    switch (static_cast<player_logic::Cmd>(c.value)) {
+                        case player_logic::Cmd::Prev:
+                            what = "prev";
+                            queued = MediaLink::prev();
+                            break;
+                        case player_logic::Cmd::Next:
+                            what = "next";
+                            queued = MediaLink::next();
+                            break;
+                        case player_logic::Cmd::TogglePlayPause:
+                            what = "toggle";
+                            queued = MediaLink::togglePlayPause();
+                            break;
+                        default:
+                            why = "invalid_value";
+                            return WebCmdResult::OutOfRange;
+                    }
+                    break;
+                case WebCmdType::MediaSource: {
+                    const media_proto::Source src = static_cast<media_proto::Source>(c.value);
+                    if (src != media_proto::Source::Sd && src != media_proto::Source::Usb &&
+                        src != media_proto::Source::Bt) {
+                        why = "invalid_value";
+                        return WebCmdResult::OutOfRange;
+                    }
+                    what = media_proto::sourceName(src);
+                    queued = MediaLink::selectSource(src);
+                    break;
+                }
+                case WebCmdType::MediaShuffle:
+                    what = c.flag ? "shuffle on" : "shuffle off";
+                    queued = MediaLink::setShuffle(c.flag);
+                    break;
+                default:  // MediaRepeat
+                    if (c.value < 0 || c.value > 2) {
+                        why = "invalid_value";
+                        return WebCmdResult::OutOfRange;
+                    }
+                    what = "repeat";
+                    queued = MediaLink::setRepeat(static_cast<uint8_t>(c.value));
+                    break;
+            }
+            PLAYER_LOG("web %s %s\n", what, queued ? "sent" : "not queued");
+            if (!queued) return WebCmdResult::Busy;
+            break;
+        }
+
         case WebCmdType::StationPlay: {
             const int n = stationCount();
             if (n == 0) {

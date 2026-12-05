@@ -104,6 +104,12 @@ enum class WebCmdType : uint8_t {
     InputsEnabledSet,  // [Prompt 39] ДОДАНО (лише в кінець enum)
     BalanceSet,        // [Prompt 48b] ДОДАНО (лише в кінець enum)
     VuSensSet,         // [V1] ДОДАНО (лише в кінець enum)
+    // [P4a] media-плеєр (вхід Player, модуль SD / USB / BT). НЕ плутати з PlayerPlay / PlayerPause /
+    // PlayerToggle вище — то керування РАДІО.
+    MediaCmd,          // value = static_cast<int32_t>(player_logic::Cmd): Prev / Next / TogglePlayPause
+    MediaSource,       // value = static_cast<int32_t>(media_proto::Source): Sd / Usb / Bt (SRC напряму)
+    MediaShuffle,      // flag = увімкнути (SHUF)
+    MediaRepeat,       // value = 0 вимк | 1 трек | 2 усе (REP)
 };
 
 struct WebCommand {

@@ -1,7 +1,7 @@
 # HTTP API пристрою (ESP32-S3 Audio Controller)
 
 Документ-контракт для фронтенду. Опис ПОВНИЙ і самодостатній: C++ читати не треба.
-Версія контракту: **P50a + D2b** (4 входи: Радіо, Computer, Aux, Player; цифровий баланс і EQ по входах, без аудіочіпів;
+Версія контракту: **P50a + D2b + P4a** (4 входи: Радіо, Computer, Aux, Player; цифровий баланс і EQ по входах, без аудіочіпів;
 D2b: код помилки `inputNames` — `expected_array_of_inputs`, `enabledMask` до 15). Історія: Prompt 18 (прошивка
 `0.18.0`, див. `GET /api/system`); семантику `station.name` уточнено в Prompt 20b; Prompt 25: поле станції `levelDb`
 (§5); Prompt 29: кілька збережених Wi-Fi мереж (§7); Prompt 30: еквалайзер `GET` / `POST /api/eq` (§11);
@@ -11,6 +11,7 @@ Prompt 39: відключення входів `GET` / `POST /api/inputs` (§12)
 у `GET /api/status` (§2).** V2: чутливість VU по входах — `GET` / `POST /api/vu` (§15) і поле `vuSens` у
 `GET /api/status` (§2); профіль входу доповнено чутливістю VU (§1.3). V3 (веб-інтерфейс «Налаштування → Входи», перевірено на залізі 2026-10-22): фронтенд використовує `GET` / `POST /api/vu` (§15); сам контракт не змінювався.
 E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10 смуг, набір частот обирається прапором збірки `EQ_BAND_SET` (§11); довжина масивів `gainsDb` / `freqHz` дорівнює кількості смуг прошивки. Поля й коди помилок `/api/eq` не змінювалися.
+**P4a: media-плеєр (вхід Player: SD / USB / Bluetooth) — `GET /api/player` і `POST /api/player/{cmd,source,shuffle,repeat}` (§18).**
 
 ## 1. Загальні правила
 
@@ -55,7 +56,7 @@ E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10
 
 ### 1.2. Коли команди керування недоступні (HTTP 409)
 
-Команди розділів §4, §13 і §15 (`/api/power`, `/api/mute`, `/api/volume`, `/api/input`, `/api/player/*`,
+Команди розділів §4, §13, §15 і §18 (`/api/power`, `/api/mute`, `/api/volume`, `/api/input`, `/api/player/*`,
 `POST /api/balance` і `POST /api/vu` для активного входу) виконує головний контролер із тими самими правилами, що кнопки й пульт. Причина — у полі `error`:
 
 | `error` | Причина |
@@ -67,6 +68,8 @@ E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10
 | `wifi_setup` | пристрій у режимі `WifiSetup` (потоку немає) |
 | `no_stations` | список станцій порожній |
 | `input_disabled` | `POST /api/input` на вхід, який вимкнено в налаштуваннях входів (§12) |
+| `not_player_input` | команда media-плеєра (§18), а активний не вхід 3 (Player) |
+| `link_not_online` | команда media-плеєра (§18), а звʼязок із модулем не `online` (немає модуля, рукостискання, несумісна версія) |
 
 ### 1.3. Профілі входів
 
@@ -659,6 +662,8 @@ curl -X POST --data-binary @firmware.bin -H "Content-Type: application/octet-str
 | GET / POST | `/api/eq` | §11 |
 | GET / POST | `/api/inputs` | §12 |
 | POST | `/api/player/{play,pause,stop,toggle,next,prev}`, `/api/player/station` | §4 |
+| GET | `/api/player` | §18 |
+| POST | `/api/player/cmd`, `/api/player/source`, `/api/player/shuffle`, `/api/player/repeat` | §18 |
 | GET / POST | `/api/stations`; PUT / DELETE `/api/stations/{index}`; POST `/api/stations/move`, `/api/stations/import`; GET `/api/stations/export` | §5 |
 | GET | `/api/ir/actions`, `/api/ir/map`, `/api/ir/learn/status` | §6 |
 | POST | `/api/ir/map/import`, `/api/ir/learn`, `/api/ir/learn/confirm-overwrite`, `/api/ir/learn/cancel` | §6 |
@@ -1126,3 +1131,93 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 
 `DELETE /api/weather/location` → `200 {"ok": true}`: місце й дані очищено, запис з NVS видалено (ідемпотентно).
 Результат останнього пошуку не чіпається.
+
+---
+
+## 18. Media-плеєр (вхід Player): `/api/player` (P4a)
+
+Вхід **Player** (індекс 3) грає з окремого media-модуля: SD-картка, USB-накопичувач або Bluetooth. Цей розділ — стан і
+керування модулем. **Не плутати з §4.6:** `POST /api/player/{play,pause,stop,toggle,next,prev}` керують **радіо**
+(вхід 0), а `POST /api/player/cmd` (§18.2) — **media-модулем** (вхід 3). Це різні маршрути й різні правила 409.
+
+Перемкнути пристрій на вхід Player — `POST /api/input {"index":3}` (§4.5).
+
+### 18.1. `GET /api/player`
+
+Стан для опитування (≈ раз на секунду). **Завжди `200`** — у standby, на інших входах і без модуля теж; помилок 409 немає.
+Відповідь має сталу форму (усі ключі є завжди), `Cache-Control: no-store`.
+
+```json
+{"active": true, "link": "online", "source": "sd", "state": "play", "shuffle": false, "repeat": "off",
+ "sd": true, "usb": false, "bt": "disconnected", "track": 3, "total": 12, "posMs": 61000, "durMs": 200000,
+ "ageMs": 420, "errCount": 0, "btName": "", "artist": "Artist", "title": "Title", "album": "Album",
+ "errCode": "", "fw": "1.2.3"}
+```
+
+| Поле | Тип | Значення |
+|---|---|---|
+| `active` | bool | активний вхід Player і пристрій не в standby |
+| `link` | string | звʼязок із модулем: `offline` / `handshake` / `online` / `incompatible` |
+| `source` | string | `none` / `sd` / `usb` / `bt` |
+| `state` | string | `idle` / `scan` / `play` / `pause` / `stop` |
+| `shuffle` | bool | випадковий порядок |
+| `repeat` | string | `off` / `one` (повтор треку) / `all` (повтор усього) |
+| `sd`, `usb` | bool | носій вставлено й змонтовано |
+| `bt` | string | `disconnected` / `connected` / `pairing` |
+| `track`, `total` | int | номер треку й кількість треків (як їх звітує модуль); 0 — невідомо |
+| `posMs`, `durMs` | int | позиція й тривалість у мілісекундах (модуль звітує секундами → кратні 1000); 0 — невідомо |
+| `ageMs` | int | скільки мс минуло від останнього повідомлення модуля про позицію; 0, якщо його ще не було |
+| `errCount` | int | лічильник помилок модуля |
+| `btName` | string | імʼя Bluetooth-пристрою; лише при `bt` = `connected`, інакше `""` |
+| `artist`, `title`, `album` | string | теги треку (UTF-8; довгі обрізані на межі символу), `""` якщо немає |
+| `errCode` | string | код останньої помилки модуля, `""` якщо немає |
+| `fw` | string | версія прошивки модуля |
+
+Правила:
+
+- **Нулі, коли немає даних.** Усі поля, крім `active` і `link`, значущі лише при `active` = `true` **і** `link` =
+  `"online"`. Інакше: `source` = `none`, `state` = `idle`, булеві `false`, `repeat` = `off`, `bt` = `disconnected`,
+  числа 0, рядки `""`. Тобто на радіо чи в standby `link` показує, чи модуль взагалі живий, решта порожня.
+- **Позиція між оновленнями.** Модуль надсилає позицію рідко. Поточну позицію клієнт екстраполює сам:
+  `pos = posMs + ageMs` при `state` = `"play"` (інакше `pos = posMs`), обмежуючи зверху `durMs`, якщо він > 0.
+- Числа не перевищують `2^53`, тож безпечні для `Number` у JavaScript.
+
+### 18.2. Керування: `POST /api/player/{cmd,source,shuffle,repeat}`
+
+Усі чотири — JSON-тіло (рекомендовано `Content-Type: application/json`), **рівно один** ключ, без зайвих полів.
+Відповідь успіху — `200 {"ok": true}`. Це означає лише «команду прийнято в чергу відправки модулю»: модуль команду **не
+підтверджує**, результат видно в наступному `GET /api/player`.
+
+| Маршрут | Тіло | Дія |
+|---|---|---|
+| `POST /api/player/cmd` | `{"cmd":"prev"}` / `{"cmd":"next"}` / `{"cmd":"toggle"}` | попередній / наступний трек / пауза-грати |
+| `POST /api/player/source` | `{"source":"sd"}` / `"usb"` / `"bt"` | вибрати джерело напряму |
+| `POST /api/player/shuffle` | `{"value":true}` / `{"value":false}` | випадковий порядок |
+| `POST /api/player/repeat` | `{"value":"off"}` / `"one"` / `"all"` | режим повтору |
+
+`source` не приймає `"none"` (вимкнути джерело з веб-API не можна). Значення чутливі до регістру. Рядкові значення
+розбираються після декодування JSON-escape (`"ne\u0078t"` = `"next"`).
+
+Помилки (формат §1.1):
+
+- `400`: `no_body`; `invalid_json` (синтаксис, **дублікат ключа**, сміття після обʼєкта, надто глибока вкладеність у
+  зайвому полі); `unknown_field` (`field` = `"unknown"`; перевіряється раніше за `missing_field` / `invalid_value`);
+  `missing_field` (`field` = `cmd` / `source` / `value`); `invalid_value` (`field` = той самий ключ: не рядок / не bool або
+  слово не зі списку). `413 body_too_large`.
+- `409` (§1.2): `standby`, `ota_in_progress`, `ir_learn_active`, `wifi_setup`, **`not_player_input`** (активний не вхід 3),
+  **`link_not_online`** (`link` у `GET /api/player` не `online`).
+- `503 busy`: контролер зайнятий або черга команд до модуля заповнена; повторіть запит.
+
+Приклади:
+
+```
+POST /api/player/cmd      {"cmd":"next"}            -> 200 {"ok":true}
+POST /api/player/repeat   {"value":"all"}           -> 200 {"ok":true}
+POST /api/player/source   {"source":"none"}         -> 400 {"ok":false,"error":"invalid_value","field":"source"}
+POST /api/player/shuffle  {"value":1}               -> 400 {"ok":false,"error":"invalid_value","field":"value"}
+POST /api/player/cmd      {"cmd":"next"}  (радіо)   -> 409 {"ok":false,"error":"not_player_input"}
+POST /api/player/cmd      {"cmd":"next"}  (без модуля) -> 409 {"ok":false,"error":"link_not_online"}
+```
+
+Те саме, що роблять кнопки пристрою на вході Player (ті самі виклики до модуля); різниця — веб-запит повертає причину
+відмови, а кнопка лише пише її в лог.
