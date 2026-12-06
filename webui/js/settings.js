@@ -7,6 +7,7 @@
    сторінка «Wi-Fi» (Prompt 29b).
    Картка «Погода й місто» (W3; web_api.md §17): стан GET /api/weather читається один раз (при відкритті, після вибору / видалення,
    за кнопкою «Оновити»), пошук міста — POST /api/weather/search + опитування GET /api/weather/search лише під час пошуку. */
+/* Картка «Плеєр» (P5b; web_api.md §18–19) — блок P5B-BEGIN … P5B-END. */
 (() => {
   const g = (id) => document.getElementById(id);
   const ui = {
@@ -529,6 +530,218 @@
   onConnectionChange((offline) => { if (!offline && !wxData) loadWeather(); });   // після відновлення звʼязку — лише якщо стан так і не прочитано
   updQueryCount();
 
+  /* ---------- Плеєр: автостарт, LVL, Bluetooth (P5b; web_api.md §18–19). Картка будується тут і вставляється перед погодою. ---------- */
+  /* P5B-BEGIN */
+  /* P5B-PURE-BEGIN */
+  const PL = { lvlMin: -40, lvlMax: 0, warnAboveDb: -20, autoDef: true, debounceMs: 300, timeoutMs: 4000, btPollMs: 2000, btPollMaxMs: 30000 };
+  const PL_SLOTS = [['sd', 'SD'], ['usb', 'USB'], ['bt', 'BT']];
+  const PL_ERR = {
+    link_not_online: 'Модуль плеєра не відповідає',
+    not_bt_source: 'Спершу виберіть джерело BT на Головній',
+    bt_busy: 'Телефон уже підключений або BT зайнятий',
+    busy: 'Пристрій зайнятий, спробуйте ще раз',
+    ota_in_progress: 'Триває оновлення прошивки',
+    ir_learn_active: 'Триває навчання пульта',
+    network: 'Немає звʼязку з пристроєм',
+    timeout: 'Пристрій не відповів',
+  };
+  const PL_OFF = 'Модуль не відповідає \u2014 значення збережено й буде відправлено при зʼєднанні';
+  const PL_INCOMPAT = 'Версія модуля несумісна з пристроєм.';
+  const plLinkNote = (p) => (!p || p.link === 'online' ? '' : p.link === 'incompatible' ? PL_INCOMPAT : PL_OFF);
+  const plInt = (v) => typeof v === 'number' && Number.isInteger(v);
+  const plFmtLvl = (v) => (v === null ? 'не задано' : (v < 0 ? '\u2212' + (-v) : String(v)) + ' дБ');
+  const plWarn = (v) => plInt(v) && v > PL.warnAboveDb;
+  function plErrText(e) {
+    const t = PL_ERR[e && (e.code || e.reason)];
+    return typeof t === 'string' ? t : 'Помилка';
+  }
+  function plNormSettings(d) {
+    const l = d && d.lvl;
+    if (!l || (d.autostart !== null && typeof d.autostart !== 'boolean') || PL_SLOTS.some(([k]) => l[k] !== null && !plInt(l[k]))) return null;
+    const ok = plInt(d.lvlMin) && plInt(d.lvlMax) && d.lvlMin < d.lvlMax;
+    return { autostart: d.autostart, lvl: { sd: l.sd, usb: l.usb, bt: l.bt }, min: ok ? d.lvlMin : PL.lvlMin, max: ok ? d.lvlMax : PL.lvlMax };
+  }
+  const plNormPlayer = (d) => (d && typeof d.link === 'string'
+    ? { link: d.link, active: d.active === true, bt: d.bt, btName: typeof d.btName === 'string' ? d.btName : '' } : null);
+  function plBtView(p) {
+    if (!p || p.link !== 'online') return { text: 'Стан модуля невідомий', ok: false };
+    if (!p.active) return { text: 'Стан Bluetooth видно лише на вході Player.', ok: true };
+    if (p.bt === 'connected') return { text: 'Підключено' + (p.btName ? ': ' + p.btName : ''), ok: true };
+    return p.bt === 'pairing' ? { text: 'Парування…', ok: true, pairing: true } : { text: 'Не підключено', ok: true };
+  }
+  function plWatchStep(mode, seen, bt) {
+    if (mode === 'forget') return { seen, done: bt !== 'connected' };
+    if (bt === 'connected') return { seen, done: true };
+    return bt === 'pairing' ? { seen: true, done: false } : { seen, done: seen };
+  }
+  const plLvlBody = (p) => (Object.keys(p).length ? { lvl: Object.assign({}, p) } : null);
+  function plDebouncer(fn, ms) {
+    let t = null;
+    return { call() { clearTimeout(t); t = setTimeout(() => { t = null; fn(); }, ms); } };
+  }
+  /* P5B-PURE-END */
+
+  const PS = { data: null, player: null, bad: false, btBusy: false, confirm: false, autoBusy: 0, ver: { sd: 0, usb: 0, bt: 0 }, dirty: {}, pending: {} };
+  let plChain = Promise.resolve();
+  function plSerial(fn) {
+    const p = plChain.then(fn);
+    plChain = p.then(() => {}, () => {});
+    return p;
+  }
+
+  const plUi = (() => {
+    const btn = (text, cls) => el('button', { class: 'btn ' + cls, type: 'button' }, text);
+    const sec = (title, ...kids) => el('div', { class: 'pl-sec' }, el('div', { class: 'pl-sec-title' }, title), ...kids);
+    const rows = PL_SLOTS.map(([k, label]) => {
+      const out = el('output', { class: 'param-val num' }, plFmtLvl(null));
+      const input = el('input', { class: 'slider', type: 'range', min: PL.lvlMin, max: PL.lvlMax, step: 1, value: PL.lvlMax, 'aria-label': 'Рівень ' + label });
+      const reset = el('button', { class: 'btn btn-zero', type: 'button' }, 'Скинути');
+      const wrap = el('div', { class: 'param' }, el('div', { class: 'param-head' }, el('span', null, label), out), el('div', { class: 'param-row' }, input, reset));
+      return { k, out, input, reset, wrap };
+    });
+    const note = el('p', { class: 'pl-link is-warn', hidden: true });
+    const box = el('input', { type: 'checkbox', id: 'pl-auto' });
+    const autoLbl = el('span');
+    const autoBtn = btn('Задати', 'pl-small');
+    const auto = sec('Автостарт', el('label', { class: 'switch' }, box, autoLbl), el('div', { class: 'pl-actions' }, autoBtn),
+      el('p', { class: 'hint' }, 'Після завантаження модуль сам відновлює останнє джерело (SD, USB або BT) і трек. Вимкнено — стартує без джерела.'));
+    const lvl = sec('Рівень (LVL)', ...rows.map((r) => r.wrap),
+      el('p', { class: 'hint' }, 'Рівень модуля плеєра перед аналоговим входом. Значення вище \u221220 дБ можуть перевантажити вхід АЦП (дільника немає) \u2014 піднімайте поступово й слухайте на спотворення.'));
+    const btState = el('p', { class: 'pl-bt-state' });
+    const pair = btn('Парувати', ''), forget = btn('Забути пристрій', '');
+    const acts = el('div', { class: 'pl-actions' }, pair, forget);
+    const yes = btn('Так', 'btn-danger'), no = btn('Ні', '');
+    const conf = el('div', { class: 'pl-actions', hidden: true }, el('span', { class: 'pl-ask' }, 'Забути пристрій?'), yes, no);
+    const card = el('fieldset', { class: 'card group', id: 'pl-grp' },
+      el('div', { class: 'card-head' }, el('h2', { class: 'card-title' }, 'Плеєр')), note, auto, lvl, sec('Bluetooth', btState, acts, conf));
+    return { card, rows, note, box, auto, autoLbl, autoBtn, btState, pair, forget, acts, conf, yes, no };
+  })();
+
+  function plRender() {
+    const d = PS.data, p = PS.player;
+    plUi.card.disabled = connection.offline;
+    const nt = PS.bad ? 'Не вдалося прочитати налаштування плеєра.' : plLinkNote(p);
+    plUi.note.hidden = !nt;
+    setText(plUi.note, nt);
+
+    const a = d ? d.autostart : null;
+    if (!PS.autoBusy) plUi.box.checked = a === null ? PL.autoDef : a;
+    plUi.box.disabled = plUi.autoBtn.disabled = !d;
+    plUi.auto.classList.toggle('pl-unset', !!d && a === null);
+    setText(plUi.autoLbl, a === null && d ? 'Автостарт: не задано (за замовчуванням модуля)' : 'Автостарт');
+    setText(plUi.autoBtn, a === null ? 'Задати' : 'Скинути');
+
+    plUi.rows.forEach((r) => {
+      const v = d ? d.lvl[r.k] : null, dirty = !!PS.dirty[r.k];
+      if (d) { setAttr(r.input, 'min', d.min); setAttr(r.input, 'max', d.max); }
+      r.input.disabled = !d;
+      if (d && !dirty) r.input.value = v === null ? d.max : v;
+      const shown = dirty ? Number(r.input.value) : v;
+      setText(r.out, plFmtLvl(shown));
+      r.out.classList.toggle('pl-warn', plWarn(shown));
+      r.wrap.classList.toggle('pl-unset', !!d && v === null && !dirty);
+      r.reset.style.visibility = !d || (v === null && !dirty) ? 'hidden' : '';   // місце займає завжди: інакше повзунок скаче
+    });
+
+    const bv = plBtView(p), lock = !bv.ok || PS.btBusy;
+    if (lock) PS.confirm = false;
+    setText(plUi.btState, bv.text);
+    plUi.pair.disabled = lock || !!bv.pairing;
+    plUi.forget.disabled = lock;
+    plUi.acts.hidden = PS.confirm;
+    plUi.conf.hidden = !PS.confirm;
+  }
+
+  const plGet = (path, norm) => plSerial(async () => {
+    const d = norm(await api.get(path, PL.timeoutMs));
+    if (!d) throw new ApiError(200, null, 'bad_response');
+    return d;
+  });
+  async function plLoadSettings() { PS.data = await plGet('/api/player/settings', plNormSettings); PS.bad = false; }
+  async function plLoadPlayer() { PS.player = await plGet('/api/player', plNormPlayer); }
+
+  async function plPostSettings(body, keys, auto) {
+    const vs = keys.map((k) => PS.ver[k]);
+    if (auto) PS.autoBusy++;
+    try { await plSerial(() => api.post('/api/player/settings', body, PL.timeoutMs)); } catch (e) { toast(plErrText(e), 'error'); }
+    try { await plLoadSettings(); } catch (e) { PS.bad = true; }
+    keys.forEach((k, i) => { if (PS.ver[k] === vs[i] && !(k in PS.pending)) PS.dirty[k] = false; });
+    if (auto) PS.autoBusy--;
+    plRender();
+  }
+  const plFlush = plDebouncer(() => {
+    const body = plLvlBody(PS.pending);
+    if (!body) return;
+    PS.pending = {};
+    plPostSettings(body, Object.keys(body.lvl), false);
+  }, PL.debounceMs);
+  function plReset(k) {
+    delete PS.pending[k];
+    PS.ver[k]++;
+    PS.dirty[k] = false;
+    plPostSettings({ lvl: { [k]: null } }, [k], false);
+  }
+
+  const W = { t: null, mode: '', seen: false, t0: 0 };
+  function plWatchStop() { clearTimeout(W.t); W.t = null; W.mode = ''; }
+  function plWatchStart(mode) {
+    plWatchStop();
+    Object.assign(W, { mode, seen: false, t0: Date.now(), t: setTimeout(plWatchTick, PL.btPollMs) });
+  }
+  async function plWatchTick() {
+    W.t = null;
+    if (!W.mode || document.hidden) { plWatchStop(); return; }
+    try { await plLoadPlayer(); } catch (e) { plWatchStop(); return; }
+    plRender();
+    const p = PS.player, s = plWatchStep(W.mode, W.seen, p.bt);
+    W.seen = s.seen;
+    if (!W.mode || p.link !== 'online' || !p.active || s.done || Date.now() - W.t0 >= PL.btPollMaxMs) plWatchStop();
+    else W.t = setTimeout(plWatchTick, PL.btPollMs);
+  }
+  async function plBt(action) {
+    if (PS.btBusy) return;
+    PS.btBusy = true; PS.confirm = false; plRender();
+    try {
+      await plSerial(() => api.post('/api/player/bt', { action }, PL.timeoutMs));
+      toast('Команду надіслано модулю', 'ok');
+      if (PS.player && PS.player.active) plWatchStart(action);
+    } catch (e) {
+      toast(plErrText(e), 'error');
+      await plLoadPlayer().catch(() => {});
+    }
+    PS.btBusy = false; plRender();
+  }
+
+  plUi.rows.forEach((r) => {
+    r.input.addEventListener('input', () => { PS.ver[r.k]++; PS.dirty[r.k] = true; plRender(); });
+    r.input.addEventListener('change', () => { PS.dirty[r.k] = true; PS.pending[r.k] = Number(r.input.value); plFlush.call(); });
+    r.reset.addEventListener('click', () => plReset(r.k));
+  });
+  plUi.box.addEventListener('change', () => plPostSettings({ autostart: plUi.box.checked }, [], true));
+  plUi.autoBtn.addEventListener('click', () => {
+    if (PS.data) plPostSettings({ autostart: PS.data.autostart === null ? PL.autoDef : null }, [], true);
+  });
+  plUi.pair.addEventListener('click', () => plBt('pair'));
+  plUi.forget.addEventListener('click', () => { PS.confirm = true; plRender(); });
+  plUi.no.addEventListener('click', () => { PS.confirm = false; plRender(); });
+  plUi.yes.addEventListener('click', () => plBt('forget'));
+
+  async function plBoot() {
+    try { await plLoadSettings(); } catch (e) { PS.bad = true; toast('Плеєр: ' + errorText(e), 'error'); }
+    plRender();
+    await plLoadPlayer().catch(() => {});
+    plRender();
+  }
+  function plInit() {
+    ui.wxGrp.before(plUi.card);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) plWatchStop(); });
+    window.addEventListener('pagehide', plWatchStop);
+    onConnectionChange((offline) => { if (!offline && !PS.data) plBoot(); });
+    plRender();
+    plBoot();
+  }
+  /* P5B-END */
+
   /* ---------- Дані ---------- */
   async function loadSettings() {
     if (loadingCfg) return;
@@ -568,6 +781,7 @@
     if (st) renderWifi(ui.wifi, st.wifi);
     ui.grp.disabled = !st || !cfg || connection.offline;
     ui.wxGrp.disabled = !st || connection.offline;       // погода не залежить від GET /api/settings
+    plRender();                                          // P5b
     ui.btnNames.disabled = busy;
     if (st) {
       if (!brightCtl.held()) { ui.bright.value = st.brightness; setText(ui.brightOut, st.brightness + '%'); }
@@ -585,5 +799,6 @@
   loadSettings();
   loadVu();
   loadWeather();
+  plInit();
   poller.start();
 })();

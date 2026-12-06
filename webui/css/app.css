@@ -429,3 +429,16 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .mp .transport .btn-lg{border-radius:50%}
 .mp-modes{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-3);margin-top:var(--sp-4)}
 .mp-modes .btn{flex:1 1 auto}
+
+/* --- Налаштування → «Плеєр» (P5b). Лише додавання; токени W1. --- */
+.pl-sec+.pl-sec{margin-top:var(--sp-4);padding-top:var(--sp-4);border-top:1px solid var(--line)}
+.pl-sec-title{font-weight:650;margin-bottom:var(--sp-2)}
+.pl-link{margin-bottom:var(--sp-3)}
+.pl-link.is-warn{color:var(--warn);font-size:var(--fs-s)}
+.pl-unset .switch,.pl-unset .slider{opacity:.6}
+.pl-warn{color:var(--warn)}
+.pl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);margin-top:var(--sp-3)}
+.pl-actions .btn{flex:1 1 auto}
+.pl-small{min-height:36px;font-size:var(--fs-s);padding:0 var(--sp-3)}
+.pl-ask{flex:1 1 100%}
+.pl-bt-state{font-weight:650;overflow-wrap:anywhere}
