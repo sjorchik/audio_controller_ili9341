@@ -1499,6 +1499,18 @@ void handleOtaDone(AsyncWebServerRequest* req) {
 // ---------------------------------------------------------------------------
 // Старт сервера
 // ---------------------------------------------------------------------------
+// [P10a] ЄДИНА точка реєстрації сімейства /api/player*. Порядок усередині ОБОВ'ЯЗКОВИЙ: перший збіг за методом
+// виграє, а маршрут без "*" збігається й з підшляхами (обробники самі перевіряють url через web_api::exactUrl):
+//  1) налаштування: GET/POST /api/player/settings, POST /api/player/bt — ПЕРЕД media, інакше GET "/api/player"
+//     перехопить GET /api/player/settings (відповідь 404 з exactUrl);
+//  2) media: GET /api/player, POST /api/player/{cmd,source,shuffle,repeat} — ПЕРЕД радіо;
+//  3) радіо: POST "/api/player/*" (play|pause|stop|toggle|next|prev|station) — ОСТАННІМ, інакше перехопить усе вище.
+static void registerPlayerFamilyRoutes(AsyncWebServer& server) {
+    registerMediaSettingsRoutes(server);  // [P5a]
+    registerMediaPlayerRoutes(server);    // [P4a]
+    registerPlayerRoutes(server);         // [P48a]
+}
+
 void registerRoutes(AsyncWebServer& server) {
     server.on("/api/status", HTTP_GET, handleStatus);
     server.on("/api/settings", HTTP_GET, handleSettingsGet);
@@ -1533,10 +1545,7 @@ void registerRoutes(AsyncWebServer& server) {
 
     // [Prompt 18] Команди керування, система, dev-CORS (нові файли net/web_api_*).
     web_api::registerDevCors(server);
-    // [P4a] ПЕРЕД registerPlayerRoutes(): його POST "/api/player/*" інакше перехопить /api/player/cmd тощо.
-    registerMediaSettingsRoutes(server);  // [P5a] теж ПЕРЕД registerPlayerRoutes()
-    registerMediaPlayerRoutes(server);
-    registerPlayerRoutes(server);  // [P48a]
+    registerPlayerFamilyRoutes(server);  // [P10a] усі /api/player* — одна точка, порядок усередині неї
     registerSystemRoutes(server);
     registerTimeRoutes(server);    // [S2a] GET /api/time
     registerWeatherRoutes(server); // [S2b] /api/weather*

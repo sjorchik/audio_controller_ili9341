@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 
+#include "config/features.h"  // [P10a] PLAYER_DEBUG
 #include "core/player_settings_logic.h"
 
 class PlayerSettings {
@@ -29,9 +30,11 @@ public:
     // Лічильник входів лінку в Online (збільшується провайдером). Для рішення про паузу в AppController.
     static uint32_t onlineEpoch();
 
+#if PLAYER_DEBUG
     // Діагностика: маска skip, яку провайдер віддав ядру при останньому Online (біти як MediaLinkCore::InitialValues::Skip);
     // 0xFF = провайдер відповів «нічого слати» (false).
     static uint8_t lastInitialSkip();
+#endif
 
     // Запис у NVS, якщо є зміни й минув kSaveDebounceMs від останньої. Лише з задачі AppController.
     static void flushIfDue(uint32_t nowMs);

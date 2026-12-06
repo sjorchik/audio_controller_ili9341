@@ -129,7 +129,7 @@ void handleBt(AsyncWebServerRequest* req) {
     if (!parseOk(req, ps::parseBt(body, len, act))) return;
     if (!modeAllows(req)) return;
 
-    static MediaState ms;  // не на стеку async_tcp (≈ 600 Б); обробники async_tcp виконуються в одній задачі
+    MediaState ms;  // [P10a] локальна копія на стеку async_tcp (≈ 600 Б; мінімум вільного 15524 Б), без .bss
     if (!MediaLink::getState(ms)) {
         sendError(req, 503, "busy");
         return;

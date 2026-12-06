@@ -8,6 +8,7 @@
 #include <atomic>
 #include <string.h>
 
+#include "config/features.h"  // [P10a] PLAYER_DEBUG
 #include "config/player_settings_config.h"
 #include "core/media_link.h"
 
@@ -18,7 +19,9 @@ namespace {
 
 std::atomic<uint32_t> s_word{0};            // pack(Values); 0 = усе null
 std::atomic<uint32_t> s_epoch{0};           // входів лінку в Online
+#if PLAYER_DEBUG
 std::atomic<uint8_t> s_lastSkip{0xFF};      // діагностика: що провайдер віддав ядру востаннє
+#endif
 std::atomic<bool> s_dirty{false};
 std::atomic<uint32_t> s_changedMs{0};
 bool s_begun = false;
@@ -28,7 +31,9 @@ bool initialProvider(MediaLinkCore::InitialValues& iv, void*) {
     s_epoch.fetch_add(1);
     const InitialPlan plan = planInitial(unpack(s_word.load()));
     if (!plan.any) {  // нічого не слати (null) — SHUF / REP / SCOPE S3 не зберігає
+#if PLAYER_DEBUG
         s_lastSkip.store(0xFF);
+#endif
         return false;
     }
     uint8_t skip = MediaLinkCore::InitialValues::kSkipShuf | MediaLinkCore::InitialValues::kSkipRep |
@@ -45,7 +50,9 @@ bool initialProvider(MediaLinkCore::InitialValues& iv, void*) {
     if (plan.sendLvl[kSd]) iv.lvlSdDb = plan.lvl[kSd]; else skip |= MediaLinkCore::InitialValues::kSkipLvlSd;
     if (plan.sendLvl[kUsb]) iv.lvlUsbDb = plan.lvl[kUsb]; else skip |= MediaLinkCore::InitialValues::kSkipLvlUsb;
     iv.skip = skip;
+#if PLAYER_DEBUG
     s_lastSkip.store(skip);
+#endif
     return true;
 }
 
@@ -106,9 +113,11 @@ bool PlayerSettings::apply(const Partial& p) {
     return true;
 }
 
+#if PLAYER_DEBUG
 uint8_t PlayerSettings::lastInitialSkip() {
     return s_lastSkip.load();
 }
+#endif
 
 uint32_t PlayerSettings::onlineEpoch() {
     return s_epoch.load();

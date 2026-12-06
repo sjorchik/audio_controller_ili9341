@@ -1820,12 +1820,14 @@ void playerSettingsTick() {
     PlayerSettings::flushIfDue(now);
     const uint32_t epoch = PlayerSettings::onlineEpoch();
     const bool online = MediaLink::linkState() == LinkState::Online;
-    static uint32_t s_loggedEpoch = 0;  // [P5a diag]
+#if PLAYER_DEBUG
+    static uint32_t s_loggedEpoch = 0;  // лише діагностика [PSET]
     if (epoch != s_loggedEpoch) {
         s_loggedEpoch = epoch;
         Serial.printf("[PSET] link up #%lu: initial skip=0x%02X (0xFF = nothing to send)\n", static_cast<unsigned long>(epoch),
                       static_cast<unsigned>(PlayerSettings::lastInitialSkip()));
     }
+#endif
     if (!player_settings::gateWantsState(s_pauseGate, epoch, online)) {
         return;
     }
