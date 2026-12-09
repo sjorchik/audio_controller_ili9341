@@ -210,7 +210,7 @@ static bool providerFn(MediaLinkCore::InitialValues& iv, void*) {
 static void goOnline(Sim& s, bool withState = true) {
     s.start();
     s.run(100);
-    s.rx("READY,1.2.3,4");
+    s.rx("READY,1.2.3,5");
     if (withState) s.rx("STATE,off,idle,0,0");
     s.run(50);
     s.tx();
@@ -541,7 +541,7 @@ static void test_link_start_and_offline() {
     CHECK(s.core.link() == LinkState::Handshake);
     auto t = s.tx();
     CHECK(countName(t, "HELLO") == 1);
-    CHECK_EQ_STR(t[0], "HELLO,4");
+    CHECK_EQ_STR(t[0], "HELLO,5");
     s.run(2990);
     CHECK(s.core.link() == LinkState::Handshake);
     s.run(20);
@@ -577,11 +577,11 @@ static void test_link_wake_from_offline() {
     s2.start();
     s2.run(3500);
     s2.tx();
-    s2.rx("READY,1.0.0,4");  // перший кадр після Offline = READY
+    s2.rx("READY,1.0.0,5");  // перший кадр після Offline = READY
     CHECK(s2.core.link() == LinkState::Handshake);
     CHECK(countName(s2.tx(), "HELLO") == 1);
     s2.now += 30;
-    s2.rx("READY,1.0.0,4");  // відповідь на наш HELLO
+    s2.rx("READY,1.0.0,5");  // відповідь на наш HELLO
     CHECK(s2.core.link() == LinkState::Online);
 }
 
@@ -592,14 +592,14 @@ static void test_link_online_and_initial_values() {
         s.start();
         s.tx();
         s.run(100);
-        s.rx("READY,1.2.3,4");
+        s.rx("READY,1.2.3,5");
         CHECK(s.core.link() == LinkState::Online);
         s.rx("STATE,off,idle,0,0");
         s.run(100);
         const auto t = s.txNoHb();
         CHECK(t.empty());
         const MediaState m = s.st();
-        CHECK(m.protoVer == 4);
+        CHECK(m.protoVer == 5);
         CHECK_EQ_STR(m.fwVersion, "1.2.3");
     }
     // з провайдером: порядок за контрактом SHUF, REP, SCOPE, AUTOSTART, LVL bt, sd, usb
@@ -609,7 +609,7 @@ static void test_link_online_and_initial_values() {
         s.start();
         s.tx();
         s.run(100);
-        s.rx("READY,1.2.3,4");
+        s.rx("READY,1.2.3,5");
         s.rx("STATE,off,idle,0,0");
         s.run(50);
         const auto t = s.txNoHb();
@@ -730,18 +730,18 @@ static void test_link_incompatible() {
     }
     CHECK(s.core.link() == LinkState::Incompatible);
     CHECK(countName(s.tx(), "HELLO") <= 1);
-    // модуль перепрошито: READY з proto 4 без нашого HELLO -> Handshake + HELLO
-    s.rx("READY,2.0.0,4");
+    // модуль перепрошито: READY з proto 5 без нашого HELLO -> Handshake + HELLO
+    s.rx("READY,2.0.0,5");
     CHECK(s.core.link() == LinkState::Handshake);
     CHECK(countName(s.tx(), "HELLO") == 1);
     s.now += 20;
-    s.rx("READY,2.0.0,4");
+    s.rx("READY,2.0.0,5");
     CHECK(s.core.link() == LinkState::Online);
     // втрата зв'язку в Incompatible -> Offline
     Sim s2;
     s2.start();
     s2.run(100);
-    s2.rx("READY,x,5");
+    s2.rx("READY,x,6");
     CHECK(s2.core.link() == LinkState::Incompatible);
     s2.run(3100);
     CHECK(s2.core.link() == LinkState::Offline);
@@ -771,7 +771,7 @@ static void test_link_silence_and_recovery() {
     CHECK(s.core.link() == LinkState::Handshake);
     CHECK(countName(s.tx(), "HELLO") == 1);
     s.now += 20;
-    s.rx("READY,1.2.3,4");
+    s.rx("READY,1.2.3,5");
     s.rx("STATE,sd,idle,0,0");
     CHECK(s.core.link() == LinkState::Online);
     s.run(50);
@@ -787,12 +787,12 @@ static void test_link_module_restart_no_ping_pong() {
     for (int i = 0; i < 5; ++i) { s.rx("HB,1"); s.run(1000); }
     s.tx();
     // модуль перезапустився: READY без нашого HELLO
-    s.rx("READY,1.2.3,4");
+    s.rx("READY,1.2.3,5");
     CHECK(s.core.link() == LinkState::Handshake);
     CHECK(s.core.stats().restarts == 1);
     CHECK(countName(s.tx(), "HELLO") == 1);
     s.now += 30;
-    s.rx("READY,1.2.3,4");  // відповідь на HELLO
+    s.rx("READY,1.2.3,5");  // відповідь на HELLO
     s.rx("STATE,off,idle,0,0");
     CHECK(s.core.link() == LinkState::Online);
     // більше жодних HELLO: ping-pong неможливий
@@ -806,8 +806,8 @@ static void test_link_module_restart_no_ping_pong() {
     s2.start();
     s2.run(1000);  // другий HELLO
     CHECK(s2.core.stats().helloSent == 2);
-    s2.rx("READY,1.2.3,4");
-    s2.rx("READY,1.2.3,4");
+    s2.rx("READY,1.2.3,5");
+    s2.rx("READY,1.2.3,5");
     s2.rx("STATE,off,idle,0,0");
     CHECK(s2.core.link() == LinkState::Online);
     CHECK(s2.core.stats().restarts == 0);
@@ -907,7 +907,7 @@ static void test_hb_wrap_and_time_wrap() {
     Sim w2;
     w2.start(0xFFFFFC18u);
     w2.run(100);
-    w2.rx("READY,1,4");
+    w2.rx("READY,1,5");
     w2.rx("STATE,off,idle,0,0");
     CHECK(w2.core.link() == LinkState::Online);
     for (int i = 0; i < 6; ++i) { w2.run(1000); w2.rx("HB,1"); }

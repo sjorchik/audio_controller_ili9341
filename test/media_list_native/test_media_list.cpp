@@ -835,7 +835,8 @@ static void testOverflow() {
         CHECK(c.trackCount() > 100 && c.trackCount() < 800);
         CHECK(c.trackCount() * 97 <= c.poolBytes());
         sameAsModule(c, m, false);
-        // папки узгоджені з завантаженими треками: суцільні, Σ = trackCount
+        // Пул заповнено треками, тож імена папок можуть не вміститись: папки — суцільний префікс від 0,
+        // Σ <= trackCount; «хвіст» треків без папки допустимий (folderOfTrack дає kNoFolder).
         uint32_t next = 0;
         for (uint16_t k = 0; k < c.folderCount(); ++k) {
             uint16_t f, n;
@@ -844,13 +845,47 @@ static void testOverflow() {
             CHECK(f == next && n >= 1);
             next += n;
         }
-        CHECK(next == c.trackCount());
+        CHECK(c.folderCount() >= 1 && next >= 1 && next <= c.trackCount());
         CHECK(s.violations == 0);
     }
-    {  // більше за kMaxTracks коротких імен
+    {  // [P8a2] межа kMaxTracks: на 1 менше, рівно, +1 і +1000 коротких імен
+        const size_t kMax = cfg::kMaxTracks;
+        const size_t counts[] = {kMax - 1, kMax, kMax + 1, kMax + 1000};
+        for (size_t count : counts) {
+            const bool over = count > kMax;
+            FakeModule m;
+            m.names = makeNames(count);
+            m.makeFolders(30);
+            Rig r;
+            Sim s(r, m);
+            r.goOnline();
+            r.feedBody("STATE,usb,play,0,0");
+            r.feed(m.listId());
+            s.runUntilReady(120000);
+            const MediaListCache& c = r.core->listCache();
+            CHECK(c.ready());
+            CHECK(c.localOverflow() == over);
+            CHECK(c.truncated() == over);
+            CHECK(!c.moduleTruncated());
+            CHECK(c.trackCount() == (over ? kMax : count));
+            sameAsModule(c, m, !over);
+            uint32_t next = 0;
+            for (uint16_t k = 0; k < c.folderCount(); ++k) {
+                uint16_t f, n;
+                const char* nm;
+                CHECK(c.folder(k, f, n, nm));
+                CHECK(f == next);
+                next += n;
+            }
+            CHECK(next == c.trackCount());
+            CHECK(s.violations == 0);
+        }
+    }
+    {  // [P8a2] реальний випадок власника: модуль віддав 1235 і сам позначив обрізання — S3 бере все, localOverflow = false
         FakeModule m;
-        m.names = makeNames(2000);
-        m.makeFolders(30);
+        m.names = makeNames(1235);
+        m.makeFolders(9);
+        m.trunc = true;
         Rig r;
         Sim s(r, m);
         r.goOnline();
@@ -858,17 +893,10 @@ static void testOverflow() {
         r.feed(m.listId());
         s.runUntilReady(120000);
         const MediaListCache& c = r.core->listCache();
-        CHECK(c.ready() && c.localOverflow());
-        CHECK(c.trackCount() == cfg::kMaxTracks);
-        uint32_t next = 0;
-        for (uint16_t k = 0; k < c.folderCount(); ++k) {
-            uint16_t f, n;
-            const char* nm;
-            c.folder(k, f, n, nm);
-            CHECK(f == next);
-            next += n;
-        }
-        CHECK(next == c.trackCount());
+        CHECK(c.ready() && c.trackCount() == 1235);
+        CHECK(c.moduleTruncated() && !c.localOverflow() && c.truncated());
+        sameAsModule(c, m);
+        CHECK(s.violations == 0);
     }
 }
 

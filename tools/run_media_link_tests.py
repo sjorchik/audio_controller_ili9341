@@ -6,7 +6,8 @@ import os, shutil, subprocess, sys, tempfile
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 srcs = [os.path.join(root, p) for p in (
-    "test/media_link_native/test_media_link.cpp", "src/core/media_protocol.cpp", "src/core/media_link_core.cpp")]
+    "test/media_link_native/test_media_link.cpp", "src/core/media_protocol.cpp", "src/core/media_link_core.cpp",
+    "src/core/media_list.cpp")]
 cxx = next((c for c in ("g++", "clang++", "c++") if shutil.which(c)), None)
 if not cxx:
     sys.exit("Не знайдено g++ / clang++ (на Windows: MSYS2 MinGW-w64 або WSL)")

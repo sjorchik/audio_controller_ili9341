@@ -13,10 +13,15 @@ namespace media_list_cfg {
 // --- Кеш списку в PSRAM (один блок; виділяє core/media_link.cpp через ps_malloc) ---
 // Розкладка блока (core/media_list.cpp): [uint16 зсув імені] x kMaxTracks | [FolderRec 6 Б] x kMaxFolders | пул імен.
 // Контракт (розд. 6): арена списку модуля 16 КБ вміщає ≈ 380 треків при іменах по 40 Б (≈ 710 при 20 Б); далі модуль
-// відсікає список (LISTID.обрізано = 1). Тут запас: 1024 треки й 256 папок; пул імен = решта блока (≈ 36 КБ).
-constexpr size_t kMaxCacheBytes = 40960;
-constexpr uint16_t kMaxTracks = 1024;
+// відсікає список (LISTID.обрізано = 1).
+// [P8a2] Виміряно на USB власника: LISTID,2,1235,9,1 (модуль сам віддав 1235 і позначив обрізання). З kMaxTracks = 1024
+// S3 відсікала ще ≈ 211 треків (localOverflow). Тепер 2048 треків і 256 папок; пул імен = 65535 Б (межа uint16-зсувів):
+// 2 * 2048 + 6 * 256 + 65535 = 71167 Б ≈ 69,5 КБ у PSRAM (було 40 КБ). Внутрішня RAM не змінюється.
+// Пул лімітує і за довжиною імен: 65535 Б / 2048 = ≈ 32 Б на трек (імʼя + NUL); для 1235 треків — до ≈ 53 Б.
+constexpr uint16_t kMaxTracks = 2048;
 constexpr uint16_t kMaxFolders = 256;
+constexpr size_t kNamePoolBytes = 65535;
+constexpr size_t kMaxCacheBytes = static_cast<size_t>(kMaxTracks) * 2 + static_cast<size_t>(kMaxFolders) * 6 + kNamePoolBytes;
 
 // --- Тексти (розд. 2): ім'я треку ≤ 96 Б (межа UTF-8-символу, до екранування), ім'я папки ≤ 48 Б ---
 constexpr size_t kTrackNameMax = 96;
@@ -58,6 +63,8 @@ static_assert(kReqTimeoutMs == 500, "contract: request timeout 500 ms");
 static_assert(kMaxCacheBytes <= 65535 + (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 6,
               "name pool offsets are uint16_t: the pool must stay <= 65535 bytes");
 static_assert(kMaxCacheBytes > (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 6 + 4096, "cache block: pool too small");
+static_assert(kNamePoolBytes <= 65535, "name pool offsets are uint16_t");
+static_assert(kMaxTracks >= 1235, "P8a2: must hold the owner's USB catalog (1235 tracks)");
 static_assert(kTrackNameMax == 96 && kFolderNameMax == 48, "contract: name limits");
 static_assert(kRawNameBytes > kTrackNameMax, "raw buffer must hold the longest allowed name");
 static_assert(kWebMaxLimit >= 1 && kWebDefaultLimit <= kWebMaxLimit, "web limits");
