@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "config/media_link_config.h"
+#include "config/media_list_config.h"
 #include "config/pins.h"
 
 namespace cfg = media_link_cfg;
@@ -170,6 +171,25 @@ void printStats() {
                   static_cast<unsigned>(ESP.getMinFreeHeap()), static_cast<unsigned long>(s_logDropped));
 }
 
+void printList() {
+    media_list::Stats st;
+    media_list::MediaListLoader::State ls;
+    if (!MediaLink::listStats(st, ls)) {
+        Serial.println("[MEDIA] list: unavailable");
+        return;
+    }
+    Serial.printf("[MEDIA] list: state=%d loads=%lu ready=%lu pages ok/dup/bad/stale=%lu/%lu/%lu/%lu timeouts=%lu retries=%lu "
+                  "failures=%lu restarts=%lu resyncs=%lu modErr=%lu lastLoad=%lu ms\n",
+                  static_cast<int>(ls), static_cast<unsigned long>(st.loads), static_cast<unsigned long>(st.ready),
+                  static_cast<unsigned long>(st.pagesOk), static_cast<unsigned long>(st.pagesDup), static_cast<unsigned long>(st.pagesBad),
+                  static_cast<unsigned long>(st.pagesStale), static_cast<unsigned long>(st.timeouts), static_cast<unsigned long>(st.retries),
+                  static_cast<unsigned long>(st.failures), static_cast<unsigned long>(st.restarts), static_cast<unsigned long>(st.resyncs),
+                  static_cast<unsigned long>(st.moduleErrors), static_cast<unsigned long>(st.lastLoadMs));
+    Serial.printf("[MEDIA] list: free PSRAM %u, free internal %u, media_link stack high-water %u\n",
+                  static_cast<unsigned>(ESP.getFreePsram()), static_cast<unsigned>(heapInternal()),
+                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
+}
+
 void printHelp() {
     Serial.println("[MEDIA] commands (prefix media.):");
     Serial.println("  state | stats | hello | get | init on|off");
@@ -178,6 +198,8 @@ void printHelp() {
     Serial.println("  src bt|sd|usb|off | play | pause | toggle | stop | next | prev | fnext | fprev");
     Serial.println("  shuf 0|1 | rep 0|1|2 | scope 0|1 | autostart 0|1 | lvl bt|sd|usb <-40..0>");
     Serial.println("  btpair | btforget");
+    Serial.println("  list            - [P8a] file list cache status + free PSRAM");
+    Serial.println("  playfile <index> [id] - [P8a] PLAYFILE by 0-based index (id = list id)");
 }
 
 void report(const char* what, bool ok) {
@@ -242,6 +264,15 @@ void handleLine(char* line) {
     else if (!strcmp(verb, "fprev")) report("fprev", MediaLink::prevFolder());
     else if (!strcmp(verb, "btpair")) report("btpair", MediaLink::btPair());
     else if (!strcmp(verb, "btforget")) report("btforget", MediaLink::btForget());
+    else if (!strcmp(verb, "list")) printList();
+    else if (!strcmp(verb, "playfile")) {
+        int id = 0;
+        if (parseInt(a1, v) && v >= 0 && v <= 65535) {
+            const bool hasId = parseInt(a2, id) && id >= 0 && id <= 65535;
+            const media_list::PlayFileResult r = MediaLink::playFile(static_cast<uint16_t>(v), static_cast<uint16_t>(id), hasId);
+            Serial.printf("[MEDIA] playfile %d -> result %d (0 ok, 1 not online, 2 not ready, 3 stale, 4 range, 5 too fast, 6 queue)\n", v, static_cast<int>(r));
+        } else Serial.println("[MEDIA] usage: media.playfile <index> [id]");
+    }
     else if (!strcmp(verb, "shuf")) {
         if (parseInt(a1, v) && (v == 0 || v == 1)) report("shuf", MediaLink::setShuffle(v == 1));
         else Serial.println("[MEDIA] usage: media.shuf 0|1");
@@ -344,6 +375,15 @@ bool MediaLink::begin() {
         s_logQ = static_cast<char(*)[cfg::kLogLineMax]>(q);
     }
 #endif
+    // [P8a] Кеш списку файлів — один блок у PSRAM (не у внутрішній RAM). Без PSRAM список вимкнено.
+    {
+        void* lm = psramFound() ? ps_malloc(media_list_cfg::kMaxCacheBytes) : nullptr;
+        if (lm != nullptr && s_core->attachListMemory(lm, media_list_cfg::kMaxCacheBytes)) {
+            Serial.printf("[MEDIA] file list cache: %u bytes PSRAM\n", static_cast<unsigned>(media_list_cfg::kMaxCacheBytes));
+        } else {
+            Serial.println("[MEDIA] WARNING: no PSRAM for the file list cache, list disabled");
+        }
+    }
     const uint32_t hAfterCore = heapInternal();
     s_core->setInitialValuesProvider(s_pendingFn, s_pendingCtx);
 #if MEDIA_LINK_TEST
@@ -445,6 +485,43 @@ bool MediaLink::restartHandshake() {
     return true;
 }
 
+// --- [P8a] Список файлів ---
+bool MediaLink::listRead(ListReadFn fn, void* ctx) {
+    if (fn == nullptr) return false;
+    if (!s_running) {
+        static const media_list::MediaListCache kEmpty;  // лінк не запущено: порожній кеш
+        fn(kEmpty, ctx);
+        return true;
+    }
+    if (!lockFor(media_list_cfg::kReadLockMs)) return false;
+    fn(s_core->listCache(), ctx);
+    unlock();
+    return true;
+}
+
+media_list::PlayFileResult MediaLink::playFile(uint16_t index, uint16_t id, bool hasId) {
+    if (!s_running) return media_list::PlayFileResult::NotOnline;
+    if (!lockFor(cfg::kLockTimeoutMs)) return media_list::PlayFileResult::QueueFull;  // зайнято -> веб віддасть 503 busy
+    const media_list::PlayFileResult r = s_core->playFile(index, id, hasId, millis());
+    unlock();
+    return r;
+}
+
+int32_t MediaLink::currentListIndex() {
+    if (!s_running || !lockFor(cfg::kLockTimeoutMs)) return -1;
+    const int32_t v = s_core->currentListIndex();
+    unlock();
+    return v;
+}
+
+bool MediaLink::listStats(media_list::Stats& out, media_list::MediaListLoader::State& state) {
+    if (!s_running || !lockFor(cfg::kLockTimeoutMs)) return false;
+    out = s_core->listLoader().stats();
+    state = s_core->listLoader().state();
+    unlock();
+    return true;
+}
+
 #else  // !MEDIA_LINK: заглушки, UART1 не чіпається
 
 bool MediaLink::begin() { return true; }
@@ -469,5 +546,15 @@ bool MediaLink::btForget() { return false; }
 bool MediaLink::requestFullState() { return false; }
 void MediaLink::setInitialValuesProvider(MediaLinkCore::InitialValuesFn, void*) {}
 bool MediaLink::restartHandshake() { return false; }
+bool MediaLink::listRead(ListReadFn fn, void* ctx) {
+    if (fn == nullptr) return false;
+    static const media_list::MediaListCache kEmpty;
+    fn(kEmpty, ctx);
+    return true;
+}
+media_list::PlayFileResult MediaLink::playFile(uint16_t, uint16_t, bool) { return media_list::PlayFileResult::NotOnline; }
+int32_t MediaLink::currentListIndex() { return -1; }
+bool MediaLink::listStats(media_list::Stats&, media_list::MediaListLoader::State&) { return false; }
 
 #endif  // MEDIA_LINK
+

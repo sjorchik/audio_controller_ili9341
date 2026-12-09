@@ -12,6 +12,7 @@ Prompt 39: відключення входів `GET` / `POST /api/inputs` (§12)
 `GET /api/status` (§2); профіль входу доповнено чутливістю VU (§1.3). V3 (веб-інтерфейс «Налаштування → Входи», перевірено на залізі 2026-10-22): фронтенд використовує `GET` / `POST /api/vu` (§15); сам контракт не змінювався.
 E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10 смуг, набір частот обирається прапором збірки `EQ_BAND_SET` (§11); довжина масивів `gainsDb` / `freqHz` дорівнює кількості смуг прошивки. Поля й коди помилок `/api/eq` не змінювалися.
 **P4a: media-плеєр (вхід Player: SD / USB / Bluetooth) — `GET /api/player` і `POST /api/player/{cmd,source,shuffle,repeat}` (§18).**
+**P8a: список файлів SD / USB — `GET /api/player/list`, `GET /api/player/folders`, `POST /api/player/playfile` (§20); у `GET /api/player` нове поле `cur` (§18.1). Пристрій вимагає media-модуль з протоколом UART v5 (прошивка ≥ 1.1.0); зі старішим модулем `link` = `incompatible`.**
 
 ## 1. Загальні правила
 
@@ -666,6 +667,8 @@ curl -X POST --data-binary @firmware.bin -H "Content-Type: application/octet-str
 | POST | `/api/player/cmd`, `/api/player/source`, `/api/player/shuffle`, `/api/player/repeat` | §18 |
 | GET / POST | `/api/player/settings` | §19 |
 | POST | `/api/player/bt` | §19 |
+| GET | `/api/player/list`, `/api/player/folders` | §20 |
+| POST | `/api/player/playfile` | §20 |
 | GET / POST | `/api/stations`; PUT / DELETE `/api/stations/{index}`; POST `/api/stations/move`, `/api/stations/import`; GET `/api/stations/export` | §5 |
 | GET | `/api/ir/actions`, `/api/ir/map`, `/api/ir/learn/status` | §6 |
 | POST | `/api/ir/map/import`, `/api/ir/learn`, `/api/ir/learn/confirm-overwrite`, `/api/ir/learn/cancel` | §6 |
@@ -1153,13 +1156,13 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 {"active": true, "link": "online", "source": "sd", "state": "play", "shuffle": false, "repeat": "off",
  "sd": true, "usb": false, "bt": "disconnected", "track": 3, "total": 12, "posMs": 61000, "durMs": 200000,
  "ageMs": 420, "errCount": 0, "btName": "", "artist": "Artist", "title": "Title", "album": "Album",
- "errCode": "", "fw": "1.2.3"}
+ "errCode": "", "fw": "1.2.3", "cur": 2}
 ```
 
 | Поле | Тип | Значення |
 |---|---|---|
 | `active` | bool | активний вхід Player і пристрій не в standby |
-| `link` | string | звʼязок із модулем: `offline` / `handshake` / `online` / `incompatible` |
+| `link` | string | звʼязок із модулем: `offline` / `handshake` / `online` / `incompatible` (модуль не з протоколом v5, тобто прошивка < 1.1.0) |
 | `source` | string | `none` / `sd` / `usb` / `bt` |
 | `state` | string | `idle` / `scan` / `play` / `pause` / `stop` |
 | `shuffle` | bool | випадковий порядок |
@@ -1174,6 +1177,7 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 | `artist`, `title`, `album` | string | теги треку (UTF-8; довгі обрізані на межі символу), `""` якщо немає |
 | `errCode` | string | код останньої помилки модуля, `""` якщо немає |
 | `fw` | string | версія прошивки модуля |
+| `cur` | int | (P8a) 0-базний індекс поточного треку у списку §20 (`GET /api/player/list`); `-1` — невідомо (список не готовий, не SD / USB, не Player, SCOPE «папка» без однозначного збігу папки). Є завжди |
 
 Правила:
 
@@ -1302,4 +1306,93 @@ curl -s -X POST http://192.168.0.108/api/player/settings -d '{"lvl":{"sd":-41}}'
    -> 400 {"ok":false,"error":"out_of_range","field":"lvl.sd"}
 curl -s -X POST http://192.168.0.108/api/player/bt -d '{"action":"pair"}'
    -> 409 {"ok":false,"error":"not_bt_source"}   (активне джерело модуля не bt)
+```
+
+## 20. Список файлів і запуск файлу: `/api/player/list`, `/api/player/folders`, `/api/player/playfile` (P8a)
+
+Media-модуль (протокол UART v5, прошивка модуля ≥ 1.1.0) віддає список файлів активного носія (SD або USB). Пристрій сам
+завантажує його у фоні (кеш у PSRAM) щойно модуль повідомив про новий список — **вхід Player для цього не потрібен** — і
+віддає веб-клієнту сторінками. Завантаження не блокує запити: поки воно триває, `ready` = `false`.
+
+**Увага (відхилення від початкового плану):** запуск файлу — `POST /api/player/playfile`, а **не** `/api/player/play`:
+`POST /api/player/play` уже керує **радіо** (§4.6) і зайнятий.
+
+**Індекси скрізь 0-базні** (перший файл = 0). `GET /api/player` має `track` 1-базний («3 / 12»): поточний файл у списку —
+`cur` (§18.1), `cur + 1 == track` (при SCOPE «усі файли»). Порядок файлів — порядок скану модуля (як «наступний» при вимкненому
+shuffle).
+
+### 20.1. `GET /api/player/list?offset=N&limit=M`
+
+Завжди `200`, `Cache-Control: no-store`; не залежить від активного входу, standby й OTA.
+
+```json
+{"id": 3, "ready": true, "truncated": false, "total": 1235, "offset": 0,
+ "items": [{"i": 0, "n": "Intro", "f": 0}, {"i": 1, "n": "Song, one", "f": 0}]}
+```
+
+| Поле | Тип | Значення |
+|---|---|---|
+| `id` | int | версія списку (`LISTID` модуля, 1..65535; 0 — списку немає). Змінилась → список перечитати |
+| `ready` | bool | `true`, коли список завантажено цілком. Поки `false` — `total` = 0, `items` порожній |
+| `truncated` | bool | список неповний: модуль обрізав його (замала арена списку, ≈ 380 треків при іменах по 40 Б) або кеш пристрою не вмістив усього. `total` — скільки треків є в кеші |
+| `total` | int | кількість треків у кеші (при `ready` = `false` — 0) |
+| `offset` | int | відступ запиту (як передано) |
+| `items[].i` | int | індекс треку (0-базний) — його приймає `playfile` |
+| `items[].n` | string | ім'я файлу без `.mp3` (UTF-8, до 96 Б, JSON-екрановане; керувальні символи замінено пробілом) |
+| `items[].f` | int | індекс папки зі `GET /api/player/folders`; поля немає, якщо папку не визначено |
+
+- `limit`: `1..50`, за замовчуванням `50`. **Записів може бути менше за `limit`** (великі імена не вміщаються в буфер ≈ 4 КБ):
+  продовжуйте з `offset + items.length`. `offset` поза межами → порожній `items` (200).
+- Помилки: `400 invalid_value` (`field` = `offset` або `limit`: не число, мінус, `limit` = 0 або > 50); `503 busy` (м'ютекс лінка
+  зайнятий довше 20 мс — повторіть).
+- Лінк не `online`, модуль без списку, SD / USB не вибрано або іде скан → `ready` = `false`, порожньо.
+
+### 20.2. `GET /api/player/folders?offset=N&limit=M`
+
+Завжди `200`. Папка = суцільний діапазон власних файлів (піддерева в діапазон батька не входять; папки без власних файлів
+немає). Діапазони не перекриваються й покривають `0..total-1`.
+
+```json
+{"id": 3, "ready": true, "total": 3, "offset": 0,
+ "folders": [{"i": 0, "n": "/", "from": 0, "count": 12}, {"i": 1, "n": "Rock", "from": 12, "count": 40}]}
+```
+
+`n` — остання компонента шляху (`"/"` для кореня, до 48 Б), `from` — індекс першого файлу, `count` — кількість файлів.
+`offset` / `limit` — як у §20.1 (доповнення до початкового плану: обмежений буфер; зазвичай усі папки в одній сторінці).
+Помилки — ті самі.
+
+### 20.3. `POST /api/player/playfile`
+
+Тіло: `{"index":N}` або `{"index":N,"id":M}`; `N` — `i` з `list` (0..65534); `M` — `id` зі `list` (рекомендовано: тоді застарілий
+список розпізнається). Відповідь `200 {"ok":true}` = «PLAYFILE прийнято в чергу відправки модулю»; підтвердження немає, результат
+видно в наступному `GET /api/player` (`track`, `title`, `state`). Не частіше одного запиту на 300 мс.
+
+Помилки (формат §1.1):
+
+- `400`: `no_body`; `invalid_json` (синтаксис, дублікат ключа); `unknown_field` (`field` = `"unknown"`); `missing_field`
+  (`field` = `index`); `invalid_value` (`field` = `index` або `id`: не ціле без знака, `id` = 0 або > 65535);
+  `out_of_range` (`field` = `index`: `index` ≥ `total` кешу або > 65534). `413 body_too_large`.
+- `409` (§1.2): `standby`, `ota_in_progress`, `ir_learn_active`, `wifi_setup`, `not_player_input` (активний не вхід 3),
+  `link_not_online`, **`list_not_ready`** (список ще не завантажено), **`stale_list`** (`id` ≠ чинному `id` кешу: список змінився —
+  перечитайте `list`).
+- `503 busy`: контролер зайнятий, черга команд до модуля повна або `playfile` частіше ніж раз на 300 мс.
+
+**Обмеження `stale_list`.** Підтвердження від модуля немає, тому `409 stale_list` повертається лише тоді, коли пристрій **уже знає**
+про зміну (`id` кешу інший). Якщо список змінився, а пристрій ще не отримав новий `LISTID`, `playfile` піде модулю з `id` кешу, модуль
+відповість `ERR stale_list`: у `GET /api/player` зросте `errCount`, `errCode` = `"stale_list"`, а пристрій сам перезапитає
+список — `id` у `GET /api/player/list` зміниться, `ready` на час завантаження стане `false`.
+
+Приклади:
+
+```
+curl -s "http://192.168.0.108/api/player/list?offset=0&limit=20"
+curl -s http://192.168.0.108/api/player/folders
+curl -s -X POST http://192.168.0.108/api/player/playfile -H "Content-Type: application/json" -d '{"index":27,"id":3}'
+   -> 200 {"ok":true}
+curl -s "http://192.168.0.108/api/player/list?limit=51"
+   -> 400 {"ok":false,"error":"invalid_value","field":"limit"}
+curl -s -X POST http://192.168.0.108/api/player/playfile -d '{"index":5000}'
+   -> 400 {"ok":false,"error":"out_of_range","field":"index"}   (при завантаженому списку коротшому за 5001)
+curl -s -X POST http://192.168.0.108/api/player/playfile -d '{"index":1}'   (радіо)
+   -> 409 {"ok":false,"error":"not_player_input"}
 ```

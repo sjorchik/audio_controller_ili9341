@@ -11,7 +11,7 @@
 // MEDIA_LINK = 0 — UART1 не чіпається, задача не створюється, MediaLink::* — заглушки.
 #define MEDIA_LINK 1
 // Серіал-лог [MEDIA]: зміни стану лінка, перші кадри, помилки модуля. У релізі 0.
-#define MEDIA_LINK_DEBUG 1
+#define MEDIA_LINK_DEBUG 0
 // Консоль `media.*` у Serial (media.help). Читає Serial у задачі media_link — не вмикати разом з іншими
 // Serial-тестами. У релізі 0.
 #define MEDIA_LINK_TEST 0

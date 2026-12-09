@@ -1,6 +1,6 @@
 #pragma once
 
-// [P1] Лінк S3 <-> media-модуль (ESP32-WROOM) по UART1 за контрактом docs/UART_CONTRACT.md (proto_ver 4).
+// [P1] Лінк S3 <-> media-модуль (ESP32-WROOM) по UART1 за контрактом docs/UART_CONTRACT.md (proto_ver 5, P8a; було 4).
 // Транспорт, автомат зв'язку (Offline / Handshake / Online / Incompatible), дзеркало стану, команди й
 // консольна діагностика. Без UI, без впливу на звук, на AppState / Settings / веб (їх підключають P2–P5).
 //
@@ -13,6 +13,7 @@
 
 #include "config/features.h"
 #include "core/media_link_core.h"
+#include "core/media_list.h"
 #include "core/media_protocol.h"
 #include "core/media_state.h"
 
@@ -57,4 +58,17 @@ public:
 
     // Перезапуск рукостискання (HELLO зараз). Для діагностики / MEDIA_LINK_TEST.
     static bool restartHandshake();
+
+    // --- [P8a] Список файлів (кеш у PSRAM; наповнює задача media_link за подією LISTID) ---
+    typedef void (*ListReadFn)(const media_list::MediaListCache& cache, void* ctx);
+    // Викликає fn під м'ютексом лінка (≤ ~0,3 мс: лише збірка JSON; без викликів MediaLink усередині). false — м'ютекс
+    // зайнятий довше kReadLockMs. Лінк вимкнено / не запущено — fn отримує порожній кеш (ready = false), результат true.
+    static bool listRead(ListReadFn fn, void* ctx);
+    // PLAYFILE за 0-базним індексом (див. MediaLinkCore::playFile).
+    static media_list::PlayFileResult playFile(uint16_t index, uint16_t id, bool hasId);
+    // 0-базний індекс поточного треку у списку або -1 (невідомо / м'ютекс зайнятий).
+    static int32_t currentListIndex();
+    // Лічильники автомата списку (діагностика). false — лінк не запущено / м'ютекс зайнятий.
+    static bool listStats(media_list::Stats& out, media_list::MediaListLoader::State& state);
 };
+

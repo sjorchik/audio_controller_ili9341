@@ -55,6 +55,7 @@
 #include "net/web_api_common.h"   // [Prompt 18] registerDevCors()
 #include "net/web_api_media_settings.h"  // [P5a] registerMediaSettingsRoutes()
 #include "net/web_api_media.h"    // [P4a] registerMediaPlayerRoutes()
+#include "net/web_api_media_list.h"  // [P8a] registerMediaListRoutes()
 #include "net/web_api_player.h"   // [Prompt 18] registerPlayerRoutes()
 #include "net/web_api_system.h"   // [Prompt 18] registerSystemRoutes()
 #include "net/web_api_time.h"     // [S2a] registerTimeRoutes()
@@ -1503,10 +1504,13 @@ void handleOtaDone(AsyncWebServerRequest* req) {
 // виграє, а маршрут без "*" збігається й з підшляхами (обробники самі перевіряють url через web_api::exactUrl):
 //  1) налаштування: GET/POST /api/player/settings, POST /api/player/bt — ПЕРЕД media, інакше GET "/api/player"
 //     перехопить GET /api/player/settings (відповідь 404 з exactUrl);
+//  1б) [P8a] список файлів: GET /api/player/{list,folders}, POST /api/player/playfile — теж ПЕРЕД media (GET "/api/player"
+//     перехопив би /list); НЕ /api/player/play: цей маршрут належить радіо (§4.6);
 //  2) media: GET /api/player, POST /api/player/{cmd,source,shuffle,repeat} — ПЕРЕД радіо;
 //  3) радіо: POST "/api/player/*" (play|pause|stop|toggle|next|prev|station) — ОСТАННІМ, інакше перехопить усе вище.
 static void registerPlayerFamilyRoutes(AsyncWebServer& server) {
     registerMediaSettingsRoutes(server);  // [P5a]
+    registerMediaListRoutes(server);      // [P8a] GET /api/player/{list,folders}, POST /api/player/playfile — ПЕРЕД media
     registerMediaPlayerRoutes(server);    // [P4a]
     registerPlayerRoutes(server);         // [P48a]
 }

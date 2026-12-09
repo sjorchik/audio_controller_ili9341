@@ -31,6 +31,12 @@ bool isHbBody(const char* body) {
     return body[0] == 'H' && body[1] == 'B' && (body[2] == ',' || body[2] == '\0');
 }
 
+// [P8a] Кадри списку: запит / сторінка LIST, FLIST (НЕ LISTID). У лог перших кадрів їх не пишемо (засмітили б його).
+bool isListPageBody(const char* body) {
+    return (body[0] == 'L' && body[1] == 'I' && body[2] == 'S' && body[3] == 'T' && body[4] == ',') ||
+           (body[0] == 'F' && body[1] == 'L' && body[2] == 'I' && body[3] == 'S' && body[4] == 'T' && body[5] == ',');
+}
+
 }  // namespace
 
 void MediaLinkCore::memset_() {
@@ -60,6 +66,10 @@ void MediaLinkCore::memset_() {
     dbgFrames_ = 0;
     initFn_ = nullptr;
     initCtx_ = nullptr;
+    listLoader_.reset();  // [P8a] пам'ять кешу (attachListMemory) зберігається
+    listLoader_.resetStats();
+    lastPlayFileMs_ = 0;
+    playFileEver_ = false;
 }
 
 void MediaLinkCore::logf(const char* fmt, ...) {
@@ -87,7 +97,7 @@ bool MediaLinkCore::txFrame(const char* frame, size_t len) {
         return false;
     }
     ++stats_.txFrames;
-    if (len >= 4 && !isHbBody(frame + 1) && dbgFrames_ < cfg::kDebugFrameLogCount) {
+    if (len >= 4 && !isHbBody(frame + 1) && !isListPageBody(frame + 1) && dbgFrames_ < cfg::kDebugFrameLogCount) {
         ++dbgFrames_;
         logf("tx %.*s", static_cast<int>(len - 1), frame);  // без завершального LF
     }
@@ -155,6 +165,7 @@ void MediaLinkCore::setLink(LinkState s, const char* why) {
 }
 
 void MediaLinkCore::resetModuleFields() {
+    listLoader_.reset();  // [P8a] модуль втрачено / перезапущено: список недійсний
     const LinkState l = st_.link;
     const uint32_t rev = st_.rev + 1;
     const uint32_t lrx = st_.lastRxMs;
@@ -178,6 +189,7 @@ void MediaLinkCore::clearTrackInfo() {
 }
 
 void MediaLinkCore::enterHandshake(uint32_t now, const char* why) {
+    listLoader_.reset();  // [P8a]
     qHead_ = 0;
     qCount_ = 0;
     stateSeen_ = false;
@@ -275,7 +287,8 @@ void MediaLinkCore::handleFrame(const Frame& f, uint32_t now) {
     rxEver_ = true;
     st_.lastRxMs = now;
 
-    if (!isHbBody(f.body) && dbgFrames_ < cfg::kDebugFrameLogCount) {
+    const bool listPage = isListPageBody(f.body);  // [P8a]
+    if (!isHbBody(f.body) && !listPage && dbgFrames_ < cfg::kDebugFrameLogCount) {
         ++dbgFrames_;
         logf("rx $%s", f.body);
     }
@@ -283,7 +296,11 @@ void MediaLinkCore::handleFrame(const Frame& f, uint32_t now) {
     const bool wasOffline = (st_.link == LinkState::Offline);
     if (wasOffline) enterHandshake(now, "frame while offline");
 
-    if (!splitFrame(f, msg_)) {
+    if (listPage) {
+        // [P8a] Сторінки LIST / FLIST мають до 3 + 32·3 полів — більше за Message::kMaxArgs, тому розбираються потоково
+        // просто з BODY. Поза Online ігноруються (список без рукостискання недійсний).
+        if (st_.link == LinkState::Online) handleListFrame(f, now);
+    } else if (!splitFrame(f, msg_)) {
         ++stats_.rxMalformed;
     } else {
         switch (parseEvent(msg_, evt_)) {
@@ -356,7 +373,14 @@ void MediaLinkCore::apply(const Event& e, uint32_t now) {
     ++st_.rev;
     switch (e.type) {
         case EventType::State:
-            if (e.src != st_.source) clearTrackInfo();  // нове джерело: старі метадані недійсні
+            if (e.src != st_.source) {
+                clearTrackInfo();  // нове джерело: старі метадані недійсні
+                listLoader_.invalidate();  // [P8a] і список (LISTID,0 від модуля надійде ще й сам)
+                logListNote();
+            } else if (e.play == PlayState::Scan) {
+                listLoader_.invalidate();  // [P8a] початок скану: старий список недійсний
+                logListNote();
+            }
             st_.source = e.src;
             st_.play = e.play;
             st_.shuffle = e.shuffle;
@@ -405,6 +429,12 @@ void MediaLinkCore::apply(const Event& e, uint32_t now) {
             putStr(st_.lastErrDetail, cfg::kErrDetailMax, e.s1);
             logf("module error: %s%s%s", st_.lastErrCode, st_.lastErrDetail[0] != '\0' ? " / " : "",
                  st_.lastErrDetail);
+            listLoader_.onModuleError(e.s0, e.s1, now);  // [P8a] stale_list / помилки LIST, FLIST
+            logListNote();
+            break;
+        case EventType::ListId:  // [P8a]
+            listLoader_.onListId(e.listId, e.listTracks, e.listFolders, e.listTrunc, now);
+            logListNote();
             break;
         default: break;  // Hb / Ready / Unknown сюди не доходять
     }
@@ -451,6 +481,9 @@ void MediaLinkCore::tick(uint32_t now) {
     // 5. Черга команд.
     if (st_.link == LinkState::Online) flushQueue();
 
+    // 5b. [P8a] Запити списку (нижчий пріоритет за команди: лише коли черга порожня й є місце в TX).
+    if (st_.link == LinkState::Online) serviceList(now);
+
     // 6. Зведення відкинутих кадрів — не частіше за kBadLogPeriodMs (сміття на лінії не засмічує консоль).
     const ParserCounters& pc = parser_.counters();
     const uint32_t bad = pc.badChecksum + pc.overflow + pc.malformed + stats_.rxBadArgs + stats_.rxMalformed;
@@ -464,9 +497,102 @@ void MediaLinkCore::tick(uint32_t now) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// [P8a] Список файлів
+// ---------------------------------------------------------------------------------------------
+void MediaLinkCore::handleListFrame(const Frame& f, uint32_t now) {
+    if (f.body[0] == 'F') listLoader_.onFolderFrame(f.body, f.len, now);
+    else listLoader_.onListFrame(f.body, f.len, now);
+    logListNote();
+}
+
+void MediaLinkCore::logListNote() {
+    switch (listLoader_.takeNote()) {
+        case media_list::Note::None: break;
+        case media_list::Note::Started:
+            logf("list: new id %u (%u tracks, %u folders%s)", static_cast<unsigned>(listLoader_.currentId()),
+                 static_cast<unsigned>(listLoader_.cache().moduleTracks()),
+                 static_cast<unsigned>(listLoader_.cache().moduleFolders()),
+                 listLoader_.cache().moduleTruncated() ? ", module truncated" : "");
+            break;
+        case media_list::Note::Ready:
+        case media_list::Note::Overflow:
+            logf("list: ready id %u, %u tracks, %u folders, %lu ms%s", static_cast<unsigned>(listLoader_.currentId()),
+                 static_cast<unsigned>(listLoader_.cache().trackCount()),
+                 static_cast<unsigned>(listLoader_.cache().folderCount()),
+                 static_cast<unsigned long>(listLoader_.stats().lastLoadMs),
+                 listLoader_.cache().truncated() ? " (truncated)" : "");
+            break;
+        case media_list::Note::Failed: logf("list: load failed, restart in %lu ms", static_cast<unsigned long>(media_list_cfg::kFailRestartMs)); break;
+        case media_list::Note::GaveUp: logf("list: load failed, giving up until a new list id"); break;
+        case media_list::Note::Cleared: logf("list: cleared"); break;
+    }
+}
+
+void MediaLinkCore::serviceList(uint32_t now) {
+    if (listLoader_.takeResync(now)) {
+        if (!txCommand(cmd(CmdType::Get))) listLoader_.requestResync();  // TX зайнятий: повторимо (не частіше kResyncMinGapMs)
+    }
+    media_list::Request r;
+    const bool txFree = (qCount_ == 0);
+    if (listLoader_.tick(now, txFree, r)) {
+        const Command c = r.folders ? cmdFList(r.first, r.count) : cmdList(r.first, r.count);
+        char buf[cfg::kCmdFrameMax];
+        const size_t n = encodeCommand(c, buf, sizeof(buf));
+        if (n != 0 && (io_.space == nullptr || io_.space(io_.ctx) >= n) && txFrame(buf, n)) {
+            listLoader_.requestSent(now);
+        }
+    }
+    logListNote();
+}
+
+media_list::PlayFileResult MediaLinkCore::playFile(uint16_t index0, uint16_t id, bool hasId, uint32_t nowMs) {
+    using media_list::PlayFileResult;
+    if (st_.link != LinkState::Online) return PlayFileResult::NotOnline;
+    if (!listCache_.ready()) return PlayFileResult::NotReady;
+    if (hasId && id != listCache_.id()) return PlayFileResult::Stale;
+    if (index0 >= listCache_.trackCount()) return PlayFileResult::OutOfRange;
+    if (playFileEver_ && static_cast<uint32_t>(nowMs - lastPlayFileMs_) < media_list_cfg::kPlayFileMinGapMs) {
+        return PlayFileResult::TooFast;  // розд. 6: кожен старт треку пише резюме в NVS модуля
+    }
+    // id кешу шлемо завжди (навіть якщо клієнт його не передав): модуль сам відхилить застарілий список (ERR,stale_list).
+    const Command c = cmdPlayFile(static_cast<uint16_t>(index0 + 1), listCache_.id());
+    if (!validateCommand(c) || !push(c)) return PlayFileResult::QueueFull;
+    lastPlayFileMs_ = nowMs;
+    playFileEver_ = true;
+    return PlayFileResult::Ok;
+}
+
+int32_t MediaLinkCore::currentListIndex() const {
+    if (st_.link != LinkState::Online || !listCache_.ready()) return -1;
+    if (st_.source != Source::Sd && st_.source != Source::Usb) return -1;
+    if (st_.trackNo == 0 || !st_.scopeKnown) return -1;
+    if (!st_.scopeFolder) {
+        // SCOPE = 0: TRACK = номер у всьому списку, «всього» = LISTID.треків.
+        if (st_.trackTotal != listCache_.moduleTracks() || st_.trackNo > listCache_.trackCount()) return -1;
+        return static_cast<int32_t>(st_.trackNo) - 1;
+    }
+    // SCOPE = 1: TRACK = номер у папці, FOLDER = її ім'я й кількість; глобальний індекс — лише за ЄДИНИМ збігом (ім'я + кількість).
+    int32_t found = -1;
+    int matches = 0;
+    for (uint16_t k = 0; k < listCache_.folderCount(); ++k) {
+        uint16_t first = 0;
+        uint16_t count = 0;
+        const char* name = "";
+        if (!listCache_.folder(k, first, count, name)) break;
+        if (count == st_.folderTracks && strcmp(name, st_.folderName) == 0) {
+            ++matches;
+            found = static_cast<int32_t>(first) + static_cast<int32_t>(st_.trackNo) - 1;
+        }
+    }
+    if (matches != 1 || st_.trackNo > st_.folderTracks) return -1;
+    return found;
+}
+
 void MediaLinkCore::snapshot(MediaState& out) const {
     out = st_;
     out.rxFrames = stats_.rxFrames;
     const ParserCounters& pc = parser_.counters();
     out.badFrames = pc.badChecksum + pc.overflow + pc.malformed + stats_.rxMalformed;
 }
+

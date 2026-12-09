@@ -23,7 +23,7 @@
 // друкує режим сну Wi-Fi та ядро/пріоритет задачі async_tcp. 1 на час перевірки; 0 = код
 // компілюється геть. Рекомендація на час тесту: WEB_SERVER_DEBUG = 0 (його Serial.printf
 // у обробниках блокуючий і дублює рядки).
-#define WEB_TRACE 0
+#define WEB_TRACE 1
 
 namespace web_cfg {
 

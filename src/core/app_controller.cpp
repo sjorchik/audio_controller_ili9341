@@ -3029,6 +3029,57 @@ WebCmdResult execWebCommandLocked(const WebCommand& c, const char*& why) {
             break;
         }
 
+        case WebCmdType::MediaPlayFile: {  // [P8a] запуск файлу зі списку media-модуля (вхід Player)
+            // Ті самі відмови й порядок, що в блоку MediaCmd / MediaSource: standby, навчання IR, налаштування Wi-Fi, не Player,
+            // лінк не online. Далі перевірки списку (готовий -> id -> діапазон -> темп) робить MediaLink::playFile().
+            if (logicallyStandby()) {
+                why = "standby";
+                return WebCmdResult::NotAllowed;
+            }
+            if (s_mode == Mode::IrLearn) {
+                why = "ir_learn_active";
+                return WebCmdResult::NotAllowed;
+            }
+            if (s_mode == Mode::WifiSetup) {
+                why = "wifi_setup";
+                return WebCmdResult::NotAllowed;
+            }
+            if (s_input != inputs_cfg::kPlayer) {
+                why = "not_player_input";
+                return WebCmdResult::NotAllowed;
+            }
+            if (MediaLink::linkState() != LinkState::Online) {
+                why = "link_not_online";
+                return WebCmdResult::NotAllowed;
+            }
+            const uint32_t packed = static_cast<uint32_t>(c.value);
+            const uint16_t fileIndex = static_cast<uint16_t>(packed & 0xFFFFu);
+            const uint16_t listId = static_cast<uint16_t>(packed >> 16);
+            switch (MediaLink::playFile(fileIndex, listId, c.flag)) {
+                case media_list::PlayFileResult::Ok:
+                    break;
+                case media_list::PlayFileResult::NotOnline:
+                    why = "link_not_online";
+                    return WebCmdResult::NotAllowed;
+                case media_list::PlayFileResult::NotReady:
+                    why = "list_not_ready";
+                    return WebCmdResult::NotAllowed;
+                case media_list::PlayFileResult::Stale:
+                    why = "stale_list";
+                    return WebCmdResult::NotAllowed;
+                case media_list::PlayFileResult::OutOfRange:
+                    why = "out_of_range";
+                    return WebCmdResult::OutOfRange;
+                case media_list::PlayFileResult::TooFast:
+                case media_list::PlayFileResult::QueueFull:
+                default:
+                    why = "busy";
+                    return WebCmdResult::Busy;
+            }
+            PLAYER_LOG("web playfile %u sent\n", static_cast<unsigned>(fileIndex));
+            break;
+        }
+
         case WebCmdType::PlayerPlay:
         case WebCmdType::PlayerPause:
         case WebCmdType::PlayerToggle: {

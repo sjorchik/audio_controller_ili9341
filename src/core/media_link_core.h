@@ -6,19 +6,24 @@
 // обгортає виклики м'ютексом.
 //
 // Стани (розд. 3 контракту):
-//   Handshake -- READY(proto_ver == 4) -------------> Online
-//   Handshake -- READY(proto_ver != 4) -------------> Incompatible
+//   Handshake -- READY(proto_ver == 5) -------------> Online          [P8a: було 4]
+//   Handshake -- READY(proto_ver != 5) -------------> Incompatible
 //   Handshake/Online/Incompatible -- тиша 3000 мс --> Offline
 //   Offline -- будь-який валідний кадр -------------> Handshake (одразу HELLO)
 //   Online -- READY без нашого HELLO (модуль перезапустився) --> Handshake
-//   Incompatible -- READY з proto_ver == 4 ---------> Handshake
+//   Incompatible -- READY з proto_ver == 5 ---------> Handshake
 // Старт: begin() -> Handshake, HELLO зараз і далі раз на kHelloRetryMs; якщо за kLinkTimeoutMs не прийшло
 // жодного валідного кадру — Offline (далі лише HB раз на секунду, без HELLO).
+//
+// [P8a] Список файлів (контракт v5): подія LISTID і сторінки LIST / FLIST обробляє media_list::MediaListLoader (кеш у PSRAM,
+// пам'ять дає MediaLink::begin через attachListMemory). Запити LIST / FLIST йдуть ПОЗА чергою команд: лише коли черга
+// порожня й у TX-буфері є місце (команди користувача мають пріоритет), по одному в польоті. PLAYFILE — звичайна команда з черги.
 
 #include <stddef.h>
 #include <stdint.h>
 
 #include "config/media_link_config.h"
+#include "core/media_list.h"
 #include "core/media_protocol.h"
 #include "core/media_state.h"
 
@@ -69,7 +74,7 @@ public:
         uint32_t restarts;      // READY без нашого HELLO (модуль перезапустився)
     };
 
-    MediaLinkCore() { memset_(); }
+    MediaLinkCore() : listLoader_(listCache_) { memset_(); }
 
     // Починає роботу: стан Handshake, перший HELLO одразу.
     void begin(const Io& io, uint32_t nowMs);
@@ -101,6 +106,20 @@ public:
     // Копія дзеркала (з актуальними лічильниками кадрів).
     void snapshot(MediaState& out) const;
 
+    // --- [P8a] Список файлів ---
+    // Блок пам'яті під кеш (media_list_cfg::kMaxCacheBytes, PSRAM). Викликати ДО begin(); без нього список вимкнено
+    // (ready = false завжди). false — блок замалий.
+    bool attachListMemory(void* mem, size_t bytes) { return listCache_.attach(mem, bytes); }
+    const media_list::MediaListCache& listCache() const { return listCache_; }
+    const media_list::MediaListLoader& listLoader() const { return listLoader_; }
+    // Запуск файлу: index0 — 0-базний індекс у списку; id / hasId — версія списку від клієнта. Перевіряє (за порядком
+    // контракту): лінк Online -> список готовий -> id -> діапазон -> не частіше 1 на kPlayFileMinGapMs; кладе
+    // PLAYFILE,<index0 + 1>,<id кешу> у чергу команд.
+    media_list::PlayFileResult playFile(uint16_t index0, uint16_t id, bool hasId, uint32_t nowMs);
+    // 0-базний індекс поточного треку в списку або -1 (невідомо). SCOPE = 0: TRACK - 1; SCOPE = 1: за єдиним збігом
+    // папки (ім'я + кількість) у кеші, інакше -1.
+    int32_t currentListIndex() const;
+
     LinkState link() const { return st_.link; }
     const Stats& stats() const { return stats_; }
     const media_proto::ParserCounters& parserCounters() const { return parser_.counters(); }
@@ -127,6 +146,9 @@ private:
     void sendHelloIfStale(uint32_t now);
     void resetModuleFields();
     void clearTrackInfo();
+    void handleListFrame(const media_proto::Frame& f, uint32_t now);  // [P8a]
+    void serviceList(uint32_t now);                                    // [P8a]
+    void logListNote();                                                // [P8a]
 
     Io io_;
     media_proto::FrameParser parser_;
@@ -161,4 +183,11 @@ private:
 
     InitialValuesFn initFn_;
     void* initCtx_;
+
+    // [P8a] Порядок оголошення важливий: listLoader_ тримає посилання на listCache_.
+    media_list::MediaListCache listCache_;
+    media_list::MediaListLoader listLoader_;
+    uint32_t lastPlayFileMs_;
+    bool playFileEver_;
 };
+

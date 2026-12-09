@@ -20,7 +20,9 @@
 #include "config/web_media_config.h"
 #include "core/app_controller.h"
 #include "core/app_state.h"
+#include "core/media_link.h"
 #include "core/media_protocol.h"
+#include "net/media_list_json.h"
 #include "net/player_json.h"
 #include "net/web_api_common.h"
 
@@ -39,10 +41,17 @@ void handlePlayerGet(AsyncWebServerRequest* req) {
     const bool active = (st.mode != Mode::Standby) && (st.inputIndex == inputs_cfg::kPlayer);
 
     char buf[web_media_cfg::kJsonBufBytes];  // 1 КБ на стеку на час запиту
-    const size_t n = player_json::build(buf, sizeof(buf), st.player, active, millis());
+    size_t n = player_json::build(buf, sizeof(buf), st.player, active, millis());
     if (n == 0) {
         sendError(req, 500, "internal");
         return;
+    }
+    // [P8a] ОДНЕ нове поле "cur": 0-базний індекс поточного треку у списку (GET /api/player/list), -1 — невідомо.
+    // Дописується після build(): player_json::build і його тести не змінювались. Лише коли Player активний і лінк online.
+    {
+        const int32_t cur = (active && st.player.link == LinkState::Online) ? MediaLink::currentListIndex() : -1;
+        const size_t m = media_list_json::appendCur(buf, sizeof(buf), n, cur);
+        if (m != 0) n = m;
     }
     AsyncResponseStream* r = req->beginResponseStream("application/json");
     if (r == nullptr) {
@@ -171,3 +180,4 @@ void registerMediaPlayerRoutes(AsyncWebServer& server) {
     server.on("/api/player/repeat", HTTP_POST, handleRepeat, nullptr, web_api::jsonBodyCallback);
     server.on("/api/player", HTTP_GET, handlePlayerGet);
 }
+

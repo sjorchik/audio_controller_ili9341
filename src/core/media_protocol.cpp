@@ -1,9 +1,11 @@
-// core/media_protocol.cpp [P1]: протокол S3 <-> media-модуль (proto_ver 4). Чистий код без Arduino.
+// core/media_protocol.cpp [P1]: протокол S3 <-> media-модуль (proto_ver 5 з P8a). Чистий код без Arduino.
 
 #include "core/media_protocol.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#include "config/media_list_config.h"
 
 namespace media_proto {
 
@@ -454,6 +456,23 @@ ParseStatus parseEvent(const Message& m, Event& e) {
         e.durSec = d;
         return ParseStatus::Ok;
     }
+    if (nameIs(m, "LISTID")) {  // [P8a] розд. 5: LISTID,<id>,<треків>,<папок>,<обрізано>
+        uint32_t id = 0;
+        uint32_t tr = 0;
+        uint32_t fo = 0;
+        bool trunc = false;
+        if (m.argc != 4 || !parseUnsigned(m.arg(0), 65535, id) || !parseUnsigned(m.arg(1), 65535, tr) ||
+            !parseUnsigned(m.arg(2), 65535, fo) || !parseFlag(m.arg(3), trunc)) {
+            return ParseStatus::BadArgs;
+        }
+        e.type = EventType::ListId;
+        e.listId = static_cast<uint16_t>(id);
+        // id = 0 -> «списку немає», решта полів 0 (розд. 5); чужі значення в цьому випадку ігноруємо.
+        e.listTracks = (id == 0) ? 0 : static_cast<uint16_t>(tr);
+        e.listFolders = (id == 0) ? 0 : static_cast<uint16_t>(fo);
+        e.listTrunc = (id == 0) ? false : trunc;
+        return ParseStatus::Ok;
+    }
     if (nameIs(m, "ERR")) {
         if (m.argc < 1 || m.argc > 2) return ParseStatus::BadArgs;
         e.type = EventType::Err;
@@ -491,6 +510,24 @@ Command cmdLvl(LvlSlot slot, int db) {
     return c;
 }
 
+Command cmdList(uint16_t first, uint16_t count) {
+    Command c = cmdArg(CmdType::List, first);
+    c.b = count;
+    return c;
+}
+
+Command cmdFList(uint16_t first, uint16_t count) {
+    Command c = cmdArg(CmdType::FList, first);
+    c.b = count;
+    return c;
+}
+
+Command cmdPlayFile(uint16_t n, int listId) {
+    Command c = cmdArg(CmdType::PlayFile, n);
+    c.b = listId < 0 ? -1 : listId;
+    return c;
+}
+
 bool validateCommand(const Command& c) {
     switch (c.type) {
         case CmdType::Hello: return c.a >= 0 && c.a <= 255;
@@ -503,6 +540,10 @@ bool validateCommand(const Command& c) {
         case CmdType::Lvl:
             return c.a >= cfg::kLvlMinDb && c.a <= cfg::kLvlMaxDb && c.b >= 0 &&
                    c.b <= static_cast<int>(LvlSlot::Usb);
+        case CmdType::List:
+        case CmdType::FList:
+            return c.a >= 1 && c.a <= 65535 && c.b >= 1 && c.b <= static_cast<int32_t>(media_list_cfg::kMaxCount);
+        case CmdType::PlayFile: return c.a >= 1 && c.a <= 65535 && c.b >= -1 && c.b <= 65535;
         default: return true;  // команди без аргументів
     }
 }
@@ -550,9 +591,16 @@ size_t encodeCommand(const Command& c, char* out, size_t cap) {
             break;
         case CmdType::BtPair: n = snprintf(body, sizeof(body), "BTPAIR"); break;
         case CmdType::BtForget: n = snprintf(body, sizeof(body), "BTFORGET"); break;
+        case CmdType::List: n = snprintf(body, sizeof(body), "LIST,%d,%d", c.a, c.b); break;
+        case CmdType::FList: n = snprintf(body, sizeof(body), "FLIST,%d,%d", c.a, c.b); break;
+        case CmdType::PlayFile:
+            if (c.b < 0) n = snprintf(body, sizeof(body), "PLAYFILE,%d", c.a);
+            else n = snprintf(body, sizeof(body), "PLAYFILE,%d,%d", c.a, c.b);
+            break;
     }
     if (n <= 0 || static_cast<size_t>(n) >= sizeof(body)) return 0;
     return encodeFrame(body, static_cast<size_t>(n), out, cap);
 }
 
 }  // namespace media_proto
+

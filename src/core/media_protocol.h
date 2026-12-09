@@ -1,6 +1,9 @@
 #pragma once
 
-// [P1] Протокол S3 <-> media-модуль (WROOM), proto_ver = 4: розбір кадрів, розбір подій, серіалізація команд.
+// [P1] Протокол S3 <-> media-модуль (WROOM), proto_ver = 5 [P8a; було 4]: розбір кадрів, розбір подій, серіалізація команд.
+// [P8a] ДОДАНО: подія LISTID (EventType::ListId), команди LIST / FLIST / PLAYFILE (CmdType::List / FList / PlayFile).
+// Самі кадри LIST / FLIST (сторінки списку) тут НЕ розбираються: вони містять до 3 + 32·3 полів, а Message тримає лише
+// kMaxArgs = 8; їх потоково розбирає core/media_list.* просто з Frame::body.
 // ЧИСТИЙ модуль: без Arduino / FreeRTOS, лише стандартна бібліотека — тестується на ПК (g++ -std=c++17).
 // Джерело істини — docs/UART_CONTRACT.md (репозиторій media_esp32); «розд. N» = розділ контракту.
 //
@@ -92,7 +95,7 @@ bool splitFrame(const Frame& f, Message& out);
 // ---------------------------------------------------------------------------------------------
 // Типізовані події WROOM -> S3 (розд. 5)
 // ---------------------------------------------------------------------------------------------
-enum class EventType : uint8_t { Unknown, Hb, Ready, State, Media, Bt, Meta, Scope, Autostart, Track, Folder, Time, Err };
+enum class EventType : uint8_t { Unknown, Hb, Ready, State, Media, Bt, Meta, Scope, Autostart, Track, Folder, Time, Err, ListId };
 enum class ParseStatus : uint8_t { Ok, BadArgs, Unknown };
 
 struct Event {
@@ -119,6 +122,11 @@ struct Event {
     // TIME
     uint32_t posSec;
     uint32_t durSec;
+    // [P8a] LISTID,<id>,<треків>,<папок>,<обрізано> (id = 0: списку немає, решта поля 0)
+    uint16_t listId;
+    uint16_t listTracks;
+    uint16_t listFolders;
+    bool listTrunc;
     // Тексти (UTF-8, санітизовані й обрізані по межі символу):
     //   READY: s0 = fw;  BT: s0 = ім'я пристрою;  META: s0 = виконавець, s1 = назва, s2 = альбом;
     //   FOLDER: s0 = назва папки;  ERR: s0 = код, s1 = деталь
@@ -147,12 +155,14 @@ enum class CmdType : uint8_t {
     Next, Prev, FNext, FPrev,
     Shuf, Rep, Scope, Autostart,
     Lvl, BtPair, BtForget,
+    List, FList, PlayFile,  // [P8a] ДОДАНО лише в кінець
 };
 
 struct Command {
     CmdType type;
-    int32_t a;  // Hello: proto; Hb: seq; Src: Source; Shuf/Scope/Autostart: 0|1; Rep: 0..2; Lvl: дБ
-    int32_t b;  // Lvl: LvlSlot
+    int32_t a;  // Hello: proto; Hb: seq; Src: Source; Shuf/Scope/Autostart: 0|1; Rep: 0..2; Lvl: дБ;
+                // List/FList: перший (з 1); PlayFile: номер треку n (глобальний, з 1)
+    int32_t b;  // Lvl: LvlSlot; List/FList: кількість 1..32; PlayFile: id списку 0..65535 або -1 = без id
 };
 
 // Зручні конструктори.
@@ -160,8 +170,12 @@ Command cmd(CmdType t);
 Command cmdArg(CmdType t, int a);
 Command cmdSrc(Source s);
 Command cmdLvl(LvlSlot slot, int db);
+Command cmdList(uint16_t first, uint16_t count);    // [P8a] LIST,<перший>,<кількість>
+Command cmdFList(uint16_t first, uint16_t count);   // [P8a] FLIST,<перший>,<кількість>
+Command cmdPlayFile(uint16_t n, int listId);        // [P8a] PLAYFILE,<n>[,<id>]; listId < 0 = без id
 
-// Аргументи у межах контракту (Src: Off..Usb, Shuf/Scope/Autostart: 0|1, Rep: 0..2, Lvl: -40..0, слот 0..2).
+// Аргументи у межах контракту (Src: Off..Usb, Shuf/Scope/Autostart: 0|1, Rep: 0..2, Lvl: -40..0, слот 0..2;
+// [P8a] List/FList: перший 1..65535, кількість 1..32; PlayFile: n 1..65535, id -1 або 0..65535).
 bool validateCommand(const Command& c);
 
 // Складає кадр "$BODY*XX\n" з готового BODY. Повертає довжину (з LF, без '\0'; '\0' дописується, якщо
@@ -172,3 +186,4 @@ size_t encodeFrame(const char* body, size_t bodyLen, char* out, size_t cap);
 size_t encodeCommand(const Command& c, char* out, size_t cap);
 
 }  // namespace media_proto
+

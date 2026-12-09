@@ -110,6 +110,10 @@ enum class WebCmdType : uint8_t {
     MediaSource,       // value = static_cast<int32_t>(media_proto::Source): Sd / Usb / Bt (SRC напряму)
     MediaShuffle,      // flag = увімкнути (SHUF)
     MediaRepeat,       // value = 0 вимк | 1 трек | 2 усе (REP)
+    // [P8a] Запуск файлу зі списку (PLAYFILE). value = (id списку << 16) | індекс (0-базний, 0..65534);
+    // flag = id задано (інакше біти id ігноруються). Причини відмови (reasonOut): standby, ir_learn_active, wifi_setup,
+    // not_player_input, link_not_online, list_not_ready, stale_list (NotAllowed), out_of_range (OutOfRange), busy.
+    MediaPlayFile,
 };
 
 struct WebCommand {
