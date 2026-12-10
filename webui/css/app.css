@@ -192,7 +192,6 @@ fieldset.group[disabled] *{cursor:not-allowed}
 .page-credit{margin-top:var(--sp-4)}
 
 /* --- Головна: плеєр --- */
-.hero-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-bottom:var(--sp-3)}
 .hero-name{font-size:clamp(1.4rem,5vw,1.9rem);font-weight:700;line-height:1.2;min-height:1.2em}
 .hero-track{color:var(--muted);margin-top:var(--sp-1);min-height:1.45em}
 .marquee{overflow:hidden;white-space:nowrap}
@@ -203,14 +202,8 @@ fieldset.group[disabled] *{cursor:not-allowed}
   .marquee.is-scrolling>span{animation:none}
   .marquee{text-overflow:ellipsis}
   .progress>i{transition:none}
-  .dial-needle,.switch input[type="checkbox"],.switch input[type="checkbox"]::after{transition:none}
+  .switch input[type="checkbox"],.switch input[type="checkbox"]::after{transition:none}
 }
-.dial{margin-top:var(--sp-4)}
-.dial-scale{position:relative;height:22px;border-bottom:2px solid var(--line);
-  background:repeating-linear-gradient(90deg,var(--dim) 0 1px,transparent 1px 8px) bottom/100% 10px no-repeat}
-.dial-needle{position:absolute;bottom:-2px;width:3px;height:22px;margin-left:-1.5px;border-radius:2px;background:var(--accent);
-  box-shadow:0 0 10px var(--accent);transition:left .3s}
-.dial-caption{display:block;margin-top:var(--sp-2);font-size:var(--fs-s)}
 .transport{display:flex;align-items:center;justify-content:center;gap:var(--sp-5);margin-top:var(--sp-4)}
 
 /* --- Головна: гучність, очікування --- */
@@ -473,3 +466,32 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 fieldset.group.mp.is-disabled{opacity:1;pointer-events:none}
 .mp.is-disabled>:not(.mp-off){opacity:.4}
 .mp.is-disabled button:disabled{opacity:1}
+
+/* --- Головна (P8e3). --top-h = розрахункова висота «Плеєра» (назва в 2 рядки); змінювати лише тут. --- */
+.home-grid{--top-h:calc(392px + 2.4 * clamp(1.4rem,5vw,1.9rem))}
+.home-grid #grp-mplayer,.home-grid #grp-player{min-height:var(--top-h)}
+.mp-meta{min-height:calc(2.4 * clamp(1.4rem,5vw,1.9rem) + 51px)}
+.mp.is-disabled .mp-meta{min-height:0}
+.radio-in{display:flex;flex-direction:column;justify-content:space-between;min-height:calc(var(--top-h) - 34px)}
+.rchips{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.rchip{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap);padding:0 var(--sp-4);
+  background:var(--surface-2);border:1px solid var(--line);border-radius:99px;color:var(--muted);white-space:nowrap;cursor:default;user-select:none}
+.rchip.is-on{color:var(--accent);border-color:var(--accent)}
+.radio .hero-name{font-size:1.25rem}
+.radio-count{margin-top:var(--sp-1);color:var(--muted);font-size:var(--fs-s)}
+.eq{display:flex;align-items:flex-end;gap:3px;height:34px}
+.eq i{flex:1 1 0;min-width:0;height:100%;border-radius:2px;background:var(--accent);transform:scaleY(.14);transform-origin:50% 100%}
+.eq i:nth-child(odd){transform:scaleY(.22)}
+.eq.is-live i{--a:.9;animation:eq-bar 1.1s ease-in-out infinite alternate}
+.eq.is-live i:nth-child(3n){--a:.6;animation-duration:.8s;animation-delay:-.3s}
+.eq.is-live i:nth-child(3n+1){--a:1;animation-duration:1.3s;animation-delay:-.7s}
+.eq.is-live i:nth-child(5n){--a:.45;animation-duration:.7s;animation-delay:-.2s}
+@keyframes eq-bar{from{transform:scaleY(.14)}to{transform:scaleY(var(--a))}}
+@media (prefers-reduced-motion:reduce){.eq.is-live i{animation:none}}
+.card-fill .files-scroll,.card-fill .list{max-height:320px}
+@media (min-width:900px){
+  .col-side{position:relative;min-height:320px}
+  .card-fill{position:absolute;inset:0;padding:0}
+  .card-fill>.fill-in{position:absolute;inset:0;padding:var(--sp-4);display:flex;flex-direction:column;min-height:0}
+  .card-fill .files-scroll,.card-fill .list{flex:1 1 0;min-height:0;max-height:none}
+}

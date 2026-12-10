@@ -375,11 +375,100 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
       await sleep(150);
       ok(e.dev.log.length === n, 'WiFi Radio: нових запитів /api/player* немає');
     }
-    ok(e.doc.querySelectorAll('#grp-player').length === 1 && e.doc.querySelectorAll('#btn-prev, #btn-play, #btn-next, #station-name, #track, #dial, #badge, #input-name').length === 8,
+    ok(e.doc.querySelectorAll('#grp-player').length === 1 && e.doc.querySelectorAll('#btn-prev, #btn-play, #btn-next, #station-name, #track, #dial, #badge').length === 7,
        'радіо-картка не продубльована, усі її елементи на місці'); // жодного дубліката id після перенесення
     e.stop(); await sleep(60); e.close();
   }
 
+  console.log('20. P8e3: радіо-картка, еквалайзер, плашки, структура колонок (висоти jsdom не рахує — див. hwcheck_p8e3.md)');
+  {
+    const e = await boot({}, { start: false });
+    const inputs = ['WiFi Radio', 'Computer', 'Aux', 'Player'].map((name, index) => ({ index, name, available: true, enabled: true, selectable: true }));
+    const status = { mode: 'Radio', standby: false, input: 0, inputName: 'WiFi Radio', volume: 30, mute: false, streamStatus: 'Playing', track: 'Виконавець — Трек',
+      wifi: { connected: true, ssid: 'n', rssi: -50 }, station: { index: 2, count: 14, name: 'Радіо ROKS' }, inputs };
+    const stations = Array.from({ length: 14 }, (_, i) => ({ index: i, name: 'Станція ' + (i + 1), url: 'http://x/' + i }));
+    const seen = new Set();
+    const base = e.win.fetch;
+    e.win.fetch = async (url, init) => {
+      const p = new URL(url, 'http://dev.local').pathname;
+      seen.add(p);
+      if (p.startsWith('/api/player')) return base(url, init);
+      if (p === '/api/input') { status.input = JSON.parse(init.body).index; return respond(200, { ok: true }); }
+      if (p === '/api/status') return respond(200, JSON.parse(JSON.stringify(status)));
+      if (p === '/api/inputs') return respond(200, { inputs, enabledMask: 15, input: status.input });
+      return respond(200, p === '/api/stations' ? stations : { valid: false });
+    };
+    const homeSrc = read('js/home.js');
+    for (const f of ['js/nav.js', 'js/home.js']) new vm.Script(read(f), { filename: f }).runInContext(e.ctx);
+    const eq = e.q('eq');
+    const live = () => eq.classList.contains('is-live');
+    const card = e.q('grp-player');
+    const cols = [...e.doc.querySelectorAll('.home-grid .col')];
+    const visible = (col) => [...col.children].filter((n) => !n.hidden).map((n) => n.id).join();
+
+    ok(await until(() => e.q('badge').textContent === 'Грає'), 'Radio: статус «Грає»');
+    ok(e.doc.querySelectorAll('#grp-player').length === 1 && ['btn-prev', 'btn-play', 'btn-next'].every((id) => card.contains(e.q(id))), 'радіо-картка: кнопки ⏮ ⏯ ⏭ з тими самими id');
+    ok(['station-name', 'track', 'dial', 'dial-caption', 'badge', 'rc-wifi', 'rc-count', 'eq'].every((id) => card.contains(e.q(id))), 'радіо-картка: назва, трек, підпис, статус, плашки й еквалайзер у картці');
+    ok(!e.q('input-name') && !e.q('dial-needle'), 'шкали з рисками (#dial-needle) і #input-name більше немає');
+    ok(eq.getAttribute('aria-hidden') === 'true' && eq.children.length === 28 && [...eq.children].every((n) => n.tagName === 'I'), 'еквалайзер: aria-hidden="true", 28 стовпчиків');
+    ok(await until(live), 'Playing: еквалайзер має клас is-live (CSS-анімація)');
+    ok(await until(() => e.q('rc-count').textContent === '14 станцій'), 'плашка «14 станцій»');
+    ok(e.q('rc-wifi').classList.contains('is-on') && e.q('rc-wifi').textContent === 'Wi-Fi', 'плашка Wi-Fi активна, коли звʼязок є');
+    ok(e.q('dial-caption').textContent === 'Станція 3 з 14' && !e.q('dial').hidden, 'підпис «Станція 3 з 14»');
+    ok(await until(() => e.q('st-count').textContent === '14 станцій' && !e.q('st-count').hidden), 'підвал «Станцій»: «14 станцій»');
+    ok(!card.hidden && e.q('grp-mplayer').hidden, 'WiFi Radio: видима радіо-картка, «Плеєр» прихований');
+    ok(visible(cols[0]) === 'grp-player,grp-input,grp-volume' && visible(cols[1]) === 'grp-stations', 'WiFi Radio: ліворуч радіо, Вхід, Гучність; праворуч лише «Станції»');
+
+    const before = new Set(seen);
+    status.streamStatus = 'Idle';
+    ok(await until(() => !live()), 'Idle: клас is-live знято (статичні низькі стовпчики)');
+    status.streamStatus = 'Buffering';
+    await sleep(80);
+    ok(!live(), 'Buffering: анімації немає (рухається лише при Playing)');
+    status.streamStatus = 'Playing';
+    ok(await until(live), 'Playing: is-live повернуто');
+    status.wifi.connected = false;
+    ok(await until(() => !e.q('rc-wifi').classList.contains('is-on') && e.q('rc-wifi').textContent === 'Немає Wi-Fi'), 'без звʼязку плашка Wi-Fi неактивна');
+    status.wifi.connected = true;
+    for (const [n, want] of [[1, '1 станція'], [2, '2 станції'], [11, '11 станцій'], [22, '22 станції'], [0, '0 станцій']]) {
+      status.station.count = n;
+      ok(await until(() => e.q('rc-count').textContent === want), 'множина: ' + want);
+    }
+    ok(e.q('dial').hidden, 'без станцій підпис «Станція N з M» прихований');
+    status.station.count = 14;
+    ok(await until(() => e.q('rc-count').textContent === '14 станцій'), 'лічильник повернуто');
+    ok([...seen].every((p) => before.has(p)) && ![...seen].some((p) => p.startsWith('/api/player')),
+       'зміни стану еквалайзера й плашок не додали нових запитів (' + [...seen].join(' ') + ')');
+    ok(!/setInterval/.test(homeSrc) && (homeSrc.match(/requestAnimationFrame/g) || []).length === 3, 'home.js: без setInterval, requestAnimationFrame — лише 3 старі виклики (маркі й прокрутка списку)');
+
+    ok(cols[1].classList.contains('col-side') && !cols[0].classList.contains('col-side'), 'права колонка має клас col-side');
+    ok(['grp-files', 'grp-stations'].every((id) => e.q(id).classList.contains('card-fill') && [...e.q(id).children].some((n) => n.classList.contains('fill-in'))), '«Файли» і «Станції»: клас card-fill і внутрішній .fill-in');
+    ok(!e.q('card-hint').classList.contains('card-fill'), 'картка-підказка не розтягується (без card-fill)');
+    ok(e.q('st-list').closest('.fill-in') && e.q('fl-scroll').closest('.fill-in'), 'списки станцій і файлів усередині .fill-in');
+
+    const css = read('css/app.css');
+    ok(/\.home-grid #grp-mplayer,\.home-grid #grp-player\{min-height:var\(--top-h\)\}/.test(css) && /\.home-grid\{--top-h:calc\(/.test(css), 'CSS: «Плеєр» і «Радіо» мають спільний min-height: var(--top-h)');
+    ok(/@media \(min-width:900px\)\{\s*\.col-side\{position:relative;min-height:320px\}\s*\.card-fill\{position:absolute;inset:0;padding:0\}/.test(css), 'CSS: розтягування права картка лише від 900 px');
+    ok(css.indexOf('.card-fill .files-scroll,.card-fill .list{max-height:320px}') > 0 && css.indexOf('.card-fill .files-scroll,.card-fill .list{max-height:320px}') < css.indexOf('.col-side{position:relative'),
+       'CSS: на телефоні списки обмежені max-height 320 px (до media-блоку)');
+    ok(/\.card-fill \.files-scroll,\.card-fill \.list\{flex:1 1 0;min-height:0;max-height:none\}/.test(css), 'CSS: на комп\'ютері списки гнучкі (flex 1, без фіксованого max-height)');
+    const anim = [...css.matchAll(/([^{}]+)\{[^{}]*animation:eq-bar/g)].map((m) => m[1].trim());
+    ok(anim.length >= 1 && anim.every((s) => s.includes('.is-live')), 'CSS: анімація еквалайзера лише під .is-live (' + anim.join(' | ') + ')');
+    ok(/@media \(prefers-reduced-motion:reduce\)\{\.eq\.is-live i\{animation:none\}\}/.test(css), 'CSS: prefers-reduced-motion — еквалайзер статичний');
+    ok(!/\.eq[^{}]*\{[^{}]*(transition|animation)[^{}]*\}[^]*?\.eq\.is-live/.test(css.replace(/\.eq\.is-live[^{}]*\{[^{}]*\}/g, '')), 'CSS: базові .eq-правила без animation / transition');
+
+    const go = async (i) => { await until(() => e.q('inputs').children.length === 4); click(e.q('inputs').children[i]); await sleep(60); };
+    for (const i of [2, 1]) {
+      await go(i);
+      ok(await until(() => visible(cols[1]) === 'card-hint'), inputs[i].name + ': праворуч лише підказка (природної висоти)');
+      ok(visible(cols[0]) === 'grp-mplayer,grp-input,grp-volume' && e.q('grp-player').hidden, inputs[i].name + ': ліворуч затемнений «Плеєр», Вхід, Гучність');
+    }
+    await go(3);
+    ok(await until(() => visible(cols[1]) === 'grp-files' && visible(cols[0]) === 'grp-mplayer,grp-input,grp-volume'), 'Player: ліворуч Плеєр, Вхід, Гучність; праворуч «Файли»');
+    await go(0);
+    ok(await until(() => visible(cols[0]) === 'grp-player,grp-input,grp-volume' && visible(cols[1]) === 'grp-stations'), 'знову WiFi Radio: ті самі картки, що й до змін');
+    e.stop(); await sleep(60); e.close();
+  }
   console.log('\nРезультат: ' + pass + ' ok, ' + fail + ' FAIL');
   process.exit(fail ? 1 : 0);
 })();

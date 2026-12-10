@@ -9,13 +9,16 @@
     Error: ['Помилка потоку', 'badge-err'], Reconnecting: ['Перепідключення…', 'badge-warn'],
   };
   const STREAM_ACTIVE = new Set(['Connecting', 'Buffering', 'Playing', 'Reconnecting']);
+  const STATIONS = ['станція', 'станції', 'станцій'];
+  const plural = (n, w) => n + ' ' + (n % 100 > 10 && n % 100 < 20 ? w[2] : n % 10 === 1 ? w[0] : n % 10 > 1 && n % 10 < 5 ? w[1] : w[2]);
 
   const g = (id) => document.getElementById(id);
   const ui = {
     wifi: g('wifi'), power: g('btn-power'), wake: g('btn-wake'), standby: g('standby'), live: g('live'),
     grpPlayer: g('grp-player'), grpVolume: g('grp-volume'), grpInput: g('grp-input'), grpStations: g('grp-stations'),
-    badge: g('badge'), inputName: g('input-name'), menuNote: g('menu-note'), name: g('station-name'), track: g('track'),
-    dial: g('dial'), needle: g('dial-needle'), dialCaption: g('dial-caption'), hint: g('player-hint'),
+    badge: g('badge'), menuNote: g('menu-note'), name: g('station-name'), track: g('track'),
+    dial: g('dial'), dialCaption: g('dial-caption'), hint: g('player-hint'),
+    eq: g('eq'), rcWifi: g('rc-wifi'), rcCount: g('rc-count'),
     prev: g('btn-prev'), play: g('btn-play'), next: g('btn-next'),
     vol: g('vol'), volOut: g('vol-out'), volDn: g('vol-dn'), volUp: g('vol-up'), mute: g('btn-mute'),
     inputs: g('inputs'), cardHint: g('card-hint'),
@@ -148,7 +151,6 @@
 
     // --- Плеєр ---
     renderStreamBadge();
-    setText(ui.inputName, st.inputName || '');
     const mt = menuText();                       // позначка про меню на пристрої; керування не блокує
     ui.menuNote.hidden = !mt;
     setText(ui.menuNote, mt);
@@ -163,9 +165,14 @@
     ui.dial.hidden = !(radio && count > 0);
     if (!ui.dial.hidden) {
       const idx = clamp(sn.index || 0, 0, count - 1);
-      ui.needle.style.left = (count > 1 ? (idx / (count - 1)) * 100 : 50) + '%';
-      setText(ui.dialCaption, 'Станція ' + (idx + 1) + ' із ' + count);
+      setText(ui.dialCaption, 'Станція ' + (idx + 1) + ' з ' + count);
     }
+    // P8e3: плашки й клас еквалайзера (анімація — CSS)
+    const wifiOn = !!(st.wifi && st.wifi.connected === true);
+    ui.rcWifi.classList.toggle('is-on', wifiOn);
+    setText(ui.rcWifi, wifiOn ? 'Wi-Fi' : 'Немає Wi-Fi');
+    setText(ui.rcCount, plural(count, STATIONS));
+    ui.eq.classList.toggle('is-live', radio && st.streamStatus === 'Playing');
 
     // --- Гучність ---
     setAttr(ui.vol, 'min', CONFIG.volumeMin);      // min / max — ПЕРЕД value
@@ -285,7 +292,8 @@
       frag.append(li);
     });
     ui.stList.replaceChildren(frag);
-    setText(ui.stCount, stations.length ? '(' + stations.length + ')' : '');
+    setText(ui.stCount, plural(stations.length, STATIONS));
+    ui.stCount.hidden = !stations.length;
     ui.stSearch.hidden = stations.length <= CONFIG.stationSearchThreshold;
     ui.stSearch.value = '';
     updateStationsEmpty(stations.length === 0);

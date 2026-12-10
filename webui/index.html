@@ -69,23 +69,29 @@
           </div>
         </fieldset>
 
-        <!-- P8e2: радіо-картка (вхід WiFi Radio) стоїть там само, де на Player / Aux — «Плеєр»; на інших входах прихована home.js -->
-        <fieldset id="grp-player" class="group card hero">
-          <legend class="visually-hidden">Плеєр</legend>
-          <div class="hero-head">
-            <span id="badge" class="badge badge-muted">…</span>
-            <span id="input-name" class="muted"></span>
-          </div>
-          <div id="station-name" class="marquee hero-name"><span></span></div>
-          <div id="track" class="marquee hero-track"><span></span></div>
-          <div id="dial" class="dial" hidden>
-            <div class="dial-scale"><i id="dial-needle" class="dial-needle"></i></div>
-            <span id="dial-caption" class="muted dial-caption"></span>
-          </div>
-          <div class="transport">
-            <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
-            <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
-            <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
+        <!-- P8e3: радіо-картка (вхід WiFi Radio): структура й висота як у «Плеєра»; на інших входах прихована home.js -->
+        <fieldset id="grp-player" class="group card radio">
+          <legend class="visually-hidden">Радіо</legend>
+          <div class="radio-in">
+            <div class="card-head">
+              <h2 class="card-title">Радіо</h2>
+              <span id="badge" class="badge badge-muted">…</span>
+            </div>
+            <div class="rchips">
+              <span id="rc-wifi" class="rchip">Wi-Fi</span>
+              <span id="rc-count" class="rchip">—</span>
+            </div>
+            <div class="radio-meta">
+              <div id="station-name" class="marquee hero-name"><span></span></div>
+              <div id="track" class="marquee hero-track"><span></span></div>
+              <div id="dial" class="radio-count" hidden><span id="dial-caption"></span></div>
+            </div>
+            <div id="eq" class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="transport">
+              <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
+              <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
+              <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
+            </div>
           </div>
         </fieldset>
 
@@ -106,37 +112,42 @@
         </fieldset>
       </div>
 
-      <!-- Праворуч (на телефоні — нижче): станції — на вході WiFi Radio; файли — на вході Player (P8e2: радіо-картка переїхала ліворуч) -->
-      <div class="col">
+      <!-- Праворуч (на телефоні — нижче): станції — на вході WiFi Radio; файли — на вході Player (P8e2: радіо-картка переїхала ліворуч); P8e3: від 900 px картка (.card-fill) на всю висоту лівої колонки -->
+      <div class="col col-side">
         <!-- P8c: блок «Файли» (список файлів SD / USB); показується лише на вході Player, керує ним js/filelist.js -->
-        <fieldset id="grp-files" class="group card files" hidden>
+        <fieldset id="grp-files" class="group card files card-fill" hidden>
           <legend class="visually-hidden">Файли</legend>
-          <div class="card-head">
-            <h2 class="card-title">Файли</h2>
-            <div id="fl-mode" class="seg files-mode" role="radiogroup" aria-label="Вигляд списку">
-              <button type="button" role="radio" data-m="all" aria-checked="true">Усі файли</button>
-              <button type="button" role="radio" data-m="folders" aria-checked="false">За папками</button>
+          <div class="fill-in">
+            <div class="card-head">
+              <h2 class="card-title">Файли</h2>
+              <div id="fl-mode" class="seg files-mode" role="radiogroup" aria-label="Вигляд списку">
+                <button type="button" role="radio" data-m="all" aria-checked="true">Усі файли</button>
+                <button type="button" role="radio" data-m="folders" aria-checked="false">За папками</button>
+              </div>
             </div>
+            <p id="fl-warn" class="files-warn" role="status" hidden></p>
+            <p id="fl-msg" class="hint" role="status" hidden></p>
+            <div id="fl-scroll" class="files-scroll" hidden>
+              <ul id="fl-all" class="station-list rows" aria-label="Усі файли" hidden></ul>
+              <div id="fl-more" class="card-pad" hidden><button id="fl-btn-all" class="btn" type="button" data-more>Показати ще 50</button></div>
+              <ul id="fl-grp" class="station-list rows" aria-label="Папки" hidden></ul>
+            </div>
+            <p id="fl-count" class="files-count hint num" hidden></p>
           </div>
-          <p id="fl-warn" class="files-warn" role="status" hidden></p>
-          <p id="fl-msg" class="hint" role="status" hidden></p>
-          <div id="fl-scroll" class="files-scroll" hidden>
-            <ul id="fl-all" class="station-list rows" aria-label="Усі файли" hidden></ul>
-            <div id="fl-more" class="card-pad" hidden><button id="fl-btn-all" class="btn" type="button" data-more>Показати ще 50</button></div>
-            <ul id="fl-grp" class="station-list rows" aria-label="Папки" hidden></ul>
-          </div>
-          <p id="fl-count" class="files-count hint num" hidden></p>
         </fieldset>
 
-        <fieldset id="grp-stations" class="group card">
+        <fieldset id="grp-stations" class="group card card-fill">
           <legend class="visually-hidden">Станції</legend>
-          <div class="card-head">
-            <h2 class="card-title">Станції <span id="st-count" class="muted num"></span></h2>
-            <button id="st-refresh" class="btn btn-ghost btn-icon" type="button" aria-label="Оновити список" data-icon="refresh"></button>
+          <div class="fill-in">
+            <div class="card-head">
+              <h2 class="card-title">Станції</h2>
+              <button id="st-refresh" class="btn btn-ghost btn-icon" type="button" aria-label="Оновити список" data-icon="refresh"></button>
+            </div>
+            <input id="st-search" class="input" type="search" placeholder="Пошук станції" aria-label="Пошук станції" autocomplete="off" hidden>
+            <ul id="st-list" class="list" aria-label="Список станцій"></ul>
+            <p id="st-empty" class="hint" hidden></p>
+            <p id="st-count" class="files-count hint num" hidden></p>
           </div>
-          <input id="st-search" class="input" type="search" placeholder="Пошук станції" aria-label="Пошук станції" autocomplete="off" hidden>
-          <ul id="st-list" class="list" aria-label="Список станцій"></ul>
-          <p id="st-empty" class="hint" hidden></p>
         </fieldset>
 
         <section id="card-hint" class="card card-hint" hidden>
