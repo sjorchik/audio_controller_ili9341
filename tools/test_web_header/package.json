@@ -1,0 +1,11 @@
+{
+  "name": "test-web-header",
+  "version": "1.0.0",
+  "private": true,
+  "description": "P8d: мок-тест шапки веб-інтерфейсу (час, погода, standby)",
+  "scripts": { "test": "node run.js" },
+  "dependencies": {
+    "@sinonjs/fake-timers": "^11.2.2",
+    "jsdom": "^24.1.0"
+  }
+}

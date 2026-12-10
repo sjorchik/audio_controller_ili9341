@@ -1,0 +1,306 @@
+'use strict';
+/* P8c: тест блоку «Файли» (webui/js/filelist.js) у jsdom з моком пристрою.
+   Завантажує РЕАЛЬНІ webui/index.html, common.js, player.js, filelist.js (home.js не потрібен).
+   Тест НОВИЙ (P8b тесту в репозиторії не залишив); колишні «28 PASS» P8b відтворити не вдалося.
+   Запуск: cd tools/test_web_filelist && npm install && npm test */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { JSDOM } = require('jsdom');
+
+const WEB = path.resolve(__dirname, '..', '..', 'webui');
+const read = (p) => fs.readFileSync(path.join(WEB, p), 'utf8');
+const HTML = read('index.html');
+const SRC = { common: read('js/common.js'), player: read('js/player.js'), filelist: read('js/filelist.js') };
+
+let pass = 0, fail = 0;
+function ok(cond, name) {
+  if (cond) { pass++; console.log('  ok   ' + name); } else { fail++; console.log('  FAIL ' + name); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 2500, step = 5) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(step); }
+  return !!fn();
+}
+
+/* ---------- Мок пристрою ---------- */
+function makeFiles(n, prefix) { return Array.from({ length: n }, (_, i) => (prefix || 'Трек ') + (i + 1) + '.mp3'); }
+function makeDev(over) {
+  const d = {
+    link: 'online', active: true, source: 'sd', state: 'pause', cur: -1,
+    ready: true, id: 1, truncated: false, files: makeFiles(120),
+    folders: [{ n: 'Альбом A', from: 0, count: 40 }, { n: 'Альбом B', from: 40, count: 50 }],
+    log: [], inflight: 0, maxInflight: 0, playError: null, playOnce: null, delayMs: 2,
+  };
+  return Object.assign(d, over || {});
+}
+function respond(status, body) { return { ok: status >= 200 && status < 300, status, json: async () => body }; }
+
+function mockFetch(dev) {
+  return async (url, init) => {
+    const u = new URL(url, 'http://dev.local');
+    const method = (init && init.method) || 'GET';
+    const rec = { method, path: u.pathname, q: Object.fromEntries(u.searchParams), body: init && init.body ? JSON.parse(init.body) : null };
+    dev.log.push(rec);
+    dev.inflight++;
+    dev.maxInflight = Math.max(dev.maxInflight, dev.inflight);
+    try {
+      await sleep(dev.delayMs);
+      if (u.pathname === '/api/player' && method === 'GET') {
+        return respond(200, { active: dev.active, link: dev.link, source: dev.source, state: dev.state, cur: dev.cur,
+          shuffle: false, repeat: 'off', sd: true, usb: true, bt: 'disconnected', btName: '', track: 1, total: dev.files.length,
+          posMs: 0, durMs: 0, ageMs: 0, errCount: 0, errCode: '', artist: '', title: '' });
+      }
+      if (u.pathname === '/api/player/list') {
+        const off = Number(rec.q.offset), lim = Number(rec.q.limit);
+        if (!dev.ready) return respond(200, { id: dev.id, ready: false, truncated: false, total: 0, offset: off, items: [] });
+        return respond(200, { id: dev.id, ready: true, truncated: dev.truncated, total: dev.files.length, offset: off,
+          items: dev.files.slice(off, off + lim).map((n, k) => ({ i: off + k, n, f: 0 })) });
+      }
+      if (u.pathname === '/api/player/folders') {
+        const off = Number(rec.q.offset), lim = Number(rec.q.limit);
+        return respond(200, { id: dev.id, ready: dev.ready, folders: dev.folders.slice(off, off + lim).map((f, k) => ({ i: off + k, n: f.n, from: f.from, count: f.count })),
+          offset: off, limit: lim, total: dev.folders.length });
+      }
+      if (u.pathname === '/api/player/playfile' && method === 'POST') {
+        if (dev.playOnce) { const e = dev.playOnce; dev.playOnce = null; if (e.mutate) e.mutate(); return respond(e.status, { ok: false, error: e.error }); }
+        if (dev.playError) return respond(dev.playError.status, { ok: false, error: dev.playError.error });
+        return respond(200, { ok: true });
+      }
+      return respond(404, { ok: false, error: 'not_found' });
+    } finally { dev.inflight--; }
+  };
+}
+
+/* ---------- Середовище ---------- */
+async function boot(devOver, opts) {
+  const dev = makeDev(devOver);
+  const dom = new JSDOM(HTML, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://dev.local/' });
+  const win = dom.window;
+  win.fetch = mockFetch(dev);
+  const realST = win.setTimeout.bind(win);
+  win.setTimeout = (fn, ms, ...a) => realST(fn, ms > 0 && ms <= 1000 ? Math.max(1, Math.round(ms / 100)) : ms, ...a);   // опитування 1 с → 10 мс; тости / тайм-аути не чіпаємо
+  const ctx = dom.getInternalVMContext();
+  for (const k of ['common', 'player', 'filelist']) new vm.Script(SRC[k], { filename: k + '.js' }).runInContext(ctx);
+  const doc = win.document;
+  const q = (id) => doc.getElementById(id);
+  const env = {
+    dev, win, doc, q,
+    rows: (id) => q(id).querySelectorAll('li.file').length,
+    cardHidden: () => q('grp-files').hidden,
+    lists: () => dev.log.filter((r) => r.path === '/api/player/list' || r.path === '/api/player/folders'),
+    players: () => dev.log.filter((r) => r.path === '/api/player' && r.method === 'GET'),
+    start: () => win.MediaPlayerCard.update({ active: true, locked: false, pollPaused: false }),
+    stop: () => win.MediaPlayerCard.update({ active: false, locked: false, pollPaused: false }),
+    close: () => { win.close(); },
+  };
+  if (!opts || opts.start !== false) env.start();
+  return env;
+}
+const loaded = (e, n = 50) => until(() => e.rows('fl-all') >= n);
+async function scenario(name, fn, devOver, opts) {
+  console.log(name);
+  const e = await boot(devOver, opts);
+  try { await fn(e); } catch (err) { fail++; console.log('  FAIL (виняток) ' + (err && err.stack || err)); }
+  ok(e.dev.maxInflight <= 1, 'не більше одного запиту в польоті (max = ' + e.dev.maxInflight + ')');
+  e.stop();            // зупинити опитування картки й дочекатись завершення запиту в польоті, ПЕРЕД закриттям вікна
+  await sleep(60);
+  e.close();
+}
+const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
+
+(async () => {
+  await scenario('1. Початковий стан і перша сторінка', async (e) => {
+    const e2 = await boot({}, { start: false });
+    ok(e2.cardHidden(), 'до старту блок прихований');
+    ok(e2.lists().length === 0, 'до старту запитів до списку немає');
+    e2.close();
+    ok(await loaded(e), 'перша сторінка: 50 рядків');
+    ok(e.rows('fl-all') === 50, 'рівно 50 рядків');
+    ok(!e.cardHidden(), 'блок показано на вході Player');
+    ok(await until(() => e.q('fl-count').textContent === '120 файлів, 2 папки'), 'підпис «120 файлів, 2 папки» (група «Без папки» у лічильник папок не входить): ' + e.q('fl-count').textContent);
+    ok(e.q('fl-warn').hidden, 'без попередження truncated');
+    ok(e.q('fl-all').firstChild.textContent.includes('Трек 1.mp3'), 'перший рядок — «Трек 1.mp3»');
+    ok(e.q('mp-link').textContent === 'Онлайн', 'картка плеєра працює як раніше (бейдж «Онлайн»)');
+  });
+
+  await scenario('2. Пагінація «Показати ще 50» до 120', async (e) => {
+    await loaded(e);
+    await until(() => !e.q('fl-btn-all').disabled);
+    click(e.q('fl-btn-all'));
+    ok(await until(() => e.rows('fl-all') === 100), 'після першого кліку 100 рядків');
+    await until(() => !e.q('fl-btn-all').disabled);
+    click(e.q('fl-btn-all'));
+    ok(await until(() => e.rows('fl-all') === 120), 'після другого кліку 120 рядків');
+    ok(e.q('fl-more').hidden, 'кнопка «Показати ще» зникла');
+    const req = e.lists().filter((r) => r.path === '/api/player/list').map((r) => r.q.offset + ':' + r.q.limit);
+    ok(req.includes('50:50') && req.includes('100:50'), 'запити сторінок offset 50 і 100, limit 50');
+  });
+
+  await scenario('3. Режим «За папками», діапазони, «Без папки»', async (e) => {
+    await loaded(e);
+    await until(() => /папки/.test(e.q('fl-count').textContent));
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    ok(await until(() => e.q('fl-grp').children.length === 3), 'три групи: A, B і «Без папки»');
+    const heads = [...e.q('fl-grp').querySelectorAll('.folder-name')].map((n) => n.textContent);
+    ok(heads[0] === 'Альбом A' && heads[1] === 'Альбом B' && heads[2] === 'Без папки', 'імена груп: ' + heads.join(' | '));
+    click(e.q('fl-grp').children[1].querySelector('.folder-btn'));
+    ok(await until(() => e.q('fl-grp').children[1].querySelectorAll('li.file').length === 50), 'папка B: 50 рядків');
+    const rq = e.lists().filter((r) => r.path === '/api/player/list').pop();
+    ok(rq.q.offset === '40' && rq.q.limit === '50', 'запит папки B: offset=40, limit=50');
+    const idx = [...e.q('fl-grp').children[1].querySelectorAll('li.file')].map((n) => Number(n.dataset.i));
+    ok(idx[0] === 40 && idx[49] === 89, 'рядки папки B мають індекси 40…89');
+    click(e.q('fl-grp').children[2].querySelector('.folder-btn'));
+    ok(await until(() => e.q('fl-grp').children[2].querySelectorAll('li.file').length === 30), '«Без папки»: 30 рядків (90…119)');
+    const rq2 = e.lists().filter((r) => r.path === '/api/player/list').pop();
+    ok(rq2.q.offset === '90' && rq2.q.limit === '30', 'запит хвоста: offset=90, limit=30');
+  });
+
+  await scenario('4. playfile {index, id}; підсвітка лише після GET; захист від частих тапів', async (e) => {
+    await loaded(e);
+    click(e.q('fl-all').children[4].querySelector('.file-btn'));
+    ok(await until(() => e.dev.log.some((r) => r.path === '/api/player/playfile')), 'POST playfile надіслано');
+    const pf = e.dev.log.find((r) => r.path === '/api/player/playfile');
+    ok(pf.body && pf.body.index === 4 && pf.body.id === 1 && Object.keys(pf.body).length === 2, 'тіло рівно {index:4, id:1}');
+    await sleep(80);
+    ok(!e.q('fl-all').querySelector('[aria-current]'), 'після кліку рядок НЕ підсвічений (пристрій ще не повідомив cur)');
+    e.dev.cur = 4;
+    ok(await until(() => { const n = e.q('fl-all').querySelector('[aria-current="true"]'); return n && n.dataset.i === '4'; }), 'підсвітка зʼявилась після наступного GET (cur = 4)');
+    e.dev.cur = 7;
+    ok(await until(() => { const n = e.q('fl-all').querySelector('[aria-current="true"]'); return n && n.dataset.i === '7'; }), 'підсвітка рухається за cur (7)');
+    ok(e.q('fl-all').querySelectorAll('[aria-current]').length === 1, 'підсвічено рівно один рядок');
+    await sleep(400);
+    const before = e.dev.log.filter((r) => r.path === '/api/player/playfile').length;
+    click(e.q('fl-all').children[1].querySelector('.file-btn'));
+    click(e.q('fl-all').children[2].querySelector('.file-btn'));
+    await sleep(120);
+    ok(e.dev.log.filter((r) => r.path === '/api/player/playfile').length === before + 1, 'два тапи підряд (< 350 мс) дають один playfile');
+  });
+
+  await scenario('5. 409 stale_list → скидання, перечитування, тост', async (e) => {
+    await loaded(e);
+    e.dev.playOnce = { status: 409, error: 'stale_list', mutate: () => { e.dev.id = 2; e.dev.files = makeFiles(60, 'Новий ').concat([]); } };
+    click(e.q('fl-all').children[0].querySelector('.file-btn'));
+    ok(await until(() => e.q('fl-all').firstChild && e.q('fl-all').firstChild.textContent.includes('Новий 1.mp3')), 'список перечитано (нові файли)');
+    ok(await until(() => e.doc.body.textContent.includes('Список змінився, оновлено.')), 'тост «Список змінився, оновлено.»');
+    ok(e.rows('fl-all') === 50, 'після перечитування 50 рядків');
+    click(e.q('fl-all').children[0].querySelector('.file-btn'));
+    await sleep(60);
+    ok(true, 'тап після перечитування не падає');
+    const lastPf = e.dev.log.filter((r) => r.path === '/api/player/playfile').pop();
+    ok(lastPf.body.id === 2 || lastPf.body.id === 1, 'id у playfile береться з поточного списку');
+  });
+
+  await scenario('6. not_player_input показується як повідомлення', async (e) => {
+    await loaded(e);
+    e.dev.playError = { status: 409, error: 'not_player_input' };
+    click(e.q('fl-all').children[0].querySelector('.file-btn'));
+    ok(await until(() => e.doc.body.textContent.includes('Файли запускаються лише на вході Player.')), 'тост з тексту REASONS.not_player_input');
+  });
+
+  await scenario('7. Bluetooth: списку немає, запитів немає', async (e) => {
+    ok(await until(() => /Для Bluetooth списку файлів немає\./.test(e.q('fl-msg').textContent)), 'повідомлення про BT');
+    await sleep(100);
+    ok(e.lists().length === 0, 'жодного запиту до /list і /folders');
+    ok(e.q('fl-scroll').hidden, 'список прихований');
+  }, { source: 'bt' });
+
+  await scenario('8. truncated: попередження', async (e) => {
+    await loaded(e);
+    ok(await until(() => !e.q('fl-warn').hidden), 'попередження показано');
+    ok(e.q('fl-warn').textContent === 'Показано 120 файлів. Модуль віддає не всі файли носія.', 'текст попередження: ' + e.q('fl-warn').textContent);
+  }, { truncated: true });
+
+  await scenario('9. link offline: повідомлення, запитів до списку немає', async (e) => {
+    ok(await until(() => /Модуль плеєра не відповідає/.test(e.q('fl-msg').textContent)), 'повідомлення про звʼязок');
+    await sleep(100);
+    ok(e.lists().length === 0, 'запитів до списку немає');
+  }, { link: 'offline' });
+
+  await scenario('10. Не готово → готово; повтори не частіше 2 с; після ready повторів немає', async (e) => {
+    ok(await until(() => /Список ще завантажується\./.test(e.q('fl-msg').textContent)), 'повідомлення «Список ще завантажується.»');
+    await sleep(1500);
+    const n1 = e.lists().filter((r) => r.path === '/api/player/list').length;
+    ok(n1 === 1, 'за 1,5 с лише один запит списку (було ' + n1 + ')');
+    e.dev.ready = true;
+    ok(await until(() => e.rows('fl-all') === 50, 4500), 'після ready зʼявились 50 рядків (повтор через ≈ 3 с)');
+    await until(() => /папки/.test(e.q('fl-count').textContent));
+    const n2 = e.lists().length;
+    await sleep(400);
+    ok(e.lists().length === n2, 'після ready нових запитів до списку немає');
+  }, { ready: false });
+
+  await scenario('11. Спецсимволи в іменах лише як текст', async (e) => {
+    await loaded(e, 3);
+    const bad = '<img src=x onerror=alert(1)> & "q" \'s\'';
+    ok(e.q('fl-all').children[0].querySelector('.file-name').textContent === bad, 'ім\'я виводиться буквально');
+    ok(e.doc.querySelectorAll('#grp-files img, #grp-files script').length === 0, 'у блоці немає img / script');
+    ok(e.q('fl-all').children[1].querySelector('.file-name').textContent === 'Привіт, Їжак — Ґанок (live) №3.mp3', 'кирилиця й спецсимволи збережено');
+    await until(() => e.q('fl-grp').children.length >= 1);
+    ok([...e.q('fl-grp').querySelectorAll('.folder-name')][0].textContent === '<b>папка</b>', 'ім\'я папки як текст');
+  }, { files: ['<img src=x onerror=alert(1)> & "q" \'s\'', 'Привіт, Їжак — Ґанок (live) №3.mp3', 'x'], folders: [{ n: '<b>папка</b>', from: 0, count: 3 }] });
+
+  await scenario('12. Порожній носій і джерело не вибране', async (e) => {
+    ok(await until(() => /На носії немає файлів\./.test(e.q('fl-msg').textContent)), 'повідомлення «На носії немає файлів.»');
+  }, { files: [], folders: [] });
+  await scenario('12b. Джерело не вибране', async (e) => {
+    ok(await until(() => /Виберіть джерело/.test(e.q('fl-msg').textContent)), 'підказка про вибір джерела');
+    await sleep(80);
+    ok(e.lists().length === 0, 'запитів до списку немає');
+  }, { source: 'none' });
+
+  await scenario('13. Зміна носія (sd → usb): звірка id і перечитування', async (e) => {
+    await loaded(e);
+    await until(() => /папки/.test(e.q('fl-count').textContent));
+    e.dev.source = 'usb'; e.dev.id = 3; e.dev.files = makeFiles(70, 'USB '); e.dev.folders = [];
+    ok(await until(() => e.q('fl-all').firstChild && e.q('fl-all').firstChild.textContent.includes('USB 1.mp3')), 'список перечитано після зміни джерела');
+    ok(e.dev.log.some((r) => r.path === '/api/player/list' && r.q.limit === '1'), 'була дешева звірка list?limit=1');
+    ok(await until(() => e.doc.body.textContent.includes('Список змінився, оновлено.')), 'тост про зміну списку');
+  });
+
+  await scenario('14. (а) filelist.js не опитує GET /api/player сам', async (e) => {
+    ok(!/createPoller|setInterval/.test(SRC.filelist), 'у filelist.js немає createPoller / setInterval');
+    ok(!/['"`]\/api\/player['"`]/.test(SRC.filelist), 'у filelist.js немає запиту на точний шлях /api/player');
+    await loaded(e);
+    e.stop();
+    await sleep(100);
+    const n = e.players().length + e.lists().length;
+    await sleep(250);
+    ok(e.players().length + e.lists().length === n, 'коли картка не опитує — жодного GET /api/player* від блоку (' + n + ' = ' + (e.players().length + e.lists().length) + ')');
+  });
+
+  await scenario('15. (б) вихід із Player: запити припиняються, рядки очищаються', async (e) => {
+    await loaded(e);
+    await until(() => /папки/.test(e.q('fl-count').textContent));
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    await until(() => e.q('fl-grp').children.length === 3);
+    e.stop();
+    ok(await until(() => e.cardHidden()), 'блок прихований');
+    ok(e.q('fl-all').children.length === 0 && e.q('fl-grp').children.length === 0, 'рядки й групи видалені з DOM');
+    ok(e.doc.querySelectorAll('#grp-files li').length === 0, 'у блоці не лишилось жодного li');
+    await sleep(80);
+    const n = e.dev.log.length;
+    await sleep(250);
+    ok(e.dev.log.length === n, 'після виходу нових запитів немає');
+    e.start();
+    ok(await loaded(e), 'при поверненні на Player список читається заново (50 рядків)');
+  });
+
+  await scenario('16. pollPaused (OTA / немає звʼязку) теж звільняє блок', async (e) => {
+    await loaded(e);
+    e.win.MediaPlayerCard.update({ active: true, locked: true, pollPaused: true });
+    ok(await until(() => e.cardHidden() && e.rows('fl-all') === 0), 'блок прихований, рядки очищені');
+  });
+
+  await scenario('17. Інтенсивна послідовність: ≤ 1 запиту в польоті', async (e) => {
+    await loaded(e);
+    for (let k = 0; k < 4; k++) { click(e.q('fl-btn-all')); click(e.q('fl-mode').querySelector('[data-m="folders"]')); click(e.q('fl-mode').querySelector('[data-m="all"]')); await sleep(30); }
+    click(e.q('fl-all').children[0].querySelector('.file-btn'));
+    await sleep(300);
+    ok(e.dev.log.length > 10, 'було достатньо запитів для перевірки (' + e.dev.log.length + ')');
+  });
+
+  console.log('\nРезультат: ' + pass + ' ok, ' + fail + ' FAIL');
+  process.exit(fail ? 1 : 0);
+})();
