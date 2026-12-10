@@ -469,6 +469,35 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     ok(await until(() => visible(cols[0]) === 'grp-player,grp-input,grp-volume' && visible(cols[1]) === 'grp-stations'), 'знову WiFi Radio: ті самі картки, що й до змін');
     e.stop(); await sleep(60); e.close();
   }
+  /* P11a: сторінка «Пульт» — дії INPUT_AUX / INPUT_TV видимі й підписані назвами входів. */
+  for (const names of [['WiFi Radio', 'Computer', 'Aux', 'Player'], ['Радіо', 'ПК', 'Вертушка', 'Модуль']]) {
+    console.log('P11a «Пульт»: ' + names.join(' / '));
+    const dom = new JSDOM(read('ir.html'), { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://dev.local/ir.html' });
+    const win = dom.window;
+    const posts = [];
+    const inputs = names.map((name, index) => ({ index, name, available: true, enabled: true, selectable: true, canDisable: index > 0 }));
+    const acts = ['INPUT_RADIO', 'INPUT_TV', 'INPUT_PC', 'INPUT_AUX', 'BASS_UP', 'ENC_CW'].map((action) => ({ action, learned: false }));
+    win.fetch = async (url, init) => {
+      const p = new URL(url, 'http://dev.local').pathname;
+      if (init && init.method === 'POST') { posts.push([p, init.body]); return respond(200, { ok: true, status: 'Waiting', target: 'INPUT_AUX', conflictWith: null }); }
+      if (p === '/api/ir/actions') return respond(200, acts);
+      if (p === '/api/inputs') return respond(200, { inputs, enabledMask: 15, input: 0 });
+      if (p === '/api/status') return respond(200, { mode: 'Radio', input: 0, wifi: { connected: true, rssi: -50 }, inputs });
+      return respond(404, { ok: false, error: 'not_found' });
+    };
+    win.HTMLElement.prototype.scrollIntoView = () => {};
+    const ctx = dom.getInternalVMContext();
+    for (const f of ['common', 'nav', 'ir']) new vm.Script(read('js/' + f + '.js'), { filename: f + '.js' }).runInContext(ctx);
+    const li = (a) => win.document.querySelector('li[data-action="' + a + '"]');
+    const label = (a) => (li(a) ? li(a).querySelector('.station-name').textContent : null);
+    for (const [a, i] of [['INPUT_RADIO', 0], ['INPUT_PC', 1], ['INPUT_AUX', 2], ['INPUT_TV', 3]]) {
+      ok(await until(() => label(a) === 'Вхід: ' + names[i]), a + ' → «Вхід: ' + names[i] + '» (є: ' + label(a) + ')');
+    }
+    ok(!li('BASS_UP') && !li('ENC_CW'), 'BASS_UP / ENC_CW далі приховані');
+    if (li('INPUT_AUX')) li('INPUT_AUX').querySelector('button[data-act="learn"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    ok(await until(() => posts.some(([p, b]) => p === '/api/ir/learn' && JSON.parse(b).action === 'INPUT_AUX')), '«Навчити» шле POST /api/ir/learn INPUT_AUX');
+    win.close();
+  }
   console.log('\nРезультат: ' + pass + ' ok, ' + fail + ' FAIL');
   process.exit(fail ? 1 : 0);
 })();

@@ -400,10 +400,11 @@ def read_checks(d):
            (status, len(acts) if isinstance(acts, list) else "?"))
     if status == 200 and isinstance(acts, list):
         names = [a["action"] for a in acts]
-        # З P22 OK і BACK навчаються; дії енкодера ENC_* та зарезервовані BASS_/TREBLE_/GAIN_/INPUT_AUX - ні.
+        # З P22 OK і BACK навчаються; дії енкодера ENC_* та зарезервовані BASS_/TREBLE_/GAIN_ - ні.
         record("ir/actions містить OK і BACK", "OK" in names and "BACK" in names)
-        bad = [n for n in names if n.startswith(("ENC_", "BASS_", "TREBLE_", "GAIN_")) or n == "INPUT_AUX"]
-        record("ir/actions без ENC_* / BASS_* / TREBLE_* / GAIN_* / INPUT_AUX", not bad, ", ".join(bad))
+        bad = [n for n in names if n.startswith(("ENC_", "BASS_", "TREBLE_", "GAIN_"))]
+        record("ir/actions містить INPUT_AUX і INPUT_TV", "INPUT_AUX" in names and "INPUT_TV" in names)
+        record("ir/actions без ENC_* / BASS_* / TREBLE_* / GAIN_*", not bad, ", ".join(bad))
 
     status, mp = d.get("/api/ir/map")
     record("GET /api/ir/map", status == 200 and isinstance(mp, list), "HTTP %s" % status)

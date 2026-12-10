@@ -172,7 +172,7 @@
 // піну підсилювача P23c). Тембр / gain / loudness видалено ([P50b] разом з WebCmdType::GainSet, WebCmdResult::Unsupported і
 // setTone()). Профіль входу = {volume, eqGainsDb[eq_cfg::kBandCount], balanceDb}: контролер пише лише гучність;
 // balanceDb поки не чіпає (P48b). inputAvailable() = маска входів (+ офлайн: без радіо).
-// IR прямого вибору: INPUT_RADIO / INPUT_TV / INPUT_PC -> 0 / 1 / 2; INPUT_AUX — без дії.
+// IR прямого вибору [P11a]: INPUT_RADIO / INPUT_PC / INPUT_AUX / INPUT_TV -> 0 / 1 / 2 / 3 (core/ir_input_select).
 
 // [Prompt 49a] КЕРУВАННЯ ЕНКОДЕРОМ І ЕКРАН «EQ + БАЛАНС» (рішення власника 2026-10-20).
 // Головний екран (Radio / ExternalInput): КОРОТКЕ натискання енкодера = мʼют (перемикання), ДОВГЕ утримання =
@@ -192,7 +192,7 @@
 // баланс): веб-запис неактивного входу не затирається, factory-reset не отримує старе значення зі стану контролера.
 // Лог — префікс [VUS].
 // Примусове закриття: standby, OTA, початок навчання IR, зміна входу з будь-якого джерела, підняття AP (WifiSetup),
-// веб-команди станцій. VOL_UP / VOL_DOWN (IR) у екрані працюють; решта дій ігнорується (крім INPUT_RADIO / TV / PC:
+// веб-команди станцій. VOL_UP / VOL_DOWN (IR) у екрані працюють; решта дій ігнорується (крім INPUT_RADIO / PC / AUX / TV:
 // вони міняють вхід і тим закривають екран). Лог — префікс [EQS].
 
 #include "core/app_controller.h"
@@ -225,6 +225,7 @@
 #include "config/vu_sens_config.h"   // [V1] діапазон чутливості VU
 #include "config/wifi_status_config.h"  // [Prompt 36]
 #include "core/app_state.h"
+#include "core/ir_input_select.h"  // [P11a] дія INPUT_* -> індекс входу
 #include "core/settings.h"
 #include "input/ir_rc5.h"            // [Prompt 15] ДОДАНО
 #include "net/wifi_manager.h"       // [Prompt 12] ДОДАНО
@@ -2228,7 +2229,7 @@ void handleMenuEvent(const Event& e) {
 
 // [Prompt 49a] Події в екрані «EQ + баланс». Знак обертання енкодера береться без акселерації (delta ігнорується).
 // UP / DOWN повторюються при утриманні (repeat), LEFT / RIGHT — лише одиночні. Усе, що тут не перелічено, ігнорується
-// (MUTE, BALANCE_*, MENU, OK ...). INPUT_RADIO / TV / PC міняють вхід (changeInput закриває екран); POWER обробляє
+// (MUTE, BALANCE_*, MENU, OK ...). INPUT_RADIO / PC / AUX / TV міняють вхід (changeInput закриває екран); POWER обробляє
 // handleLocked() вище (standby закриває екран).
 void handleEqEvent(const Event& e) {
     const bool plain = !e.repeat && !e.longPress;
@@ -2285,9 +2286,12 @@ void handleEqEvent(const Event& e) {
             adjustParam(AdjustTarget::Volume, -1);
             eqTouch();
             break;
-        case Action::INPUT_RADIO: if (plain) selectInput(inputs_cfg::kRadio); break;
-        case Action::INPUT_TV:    break;  // [D2a] входу TV Box немає: дія лишається в enum (мапа IR), без дії
-        case Action::INPUT_PC:    if (plain) selectInput(inputs_cfg::kComputer); break;
+        case Action::INPUT_RADIO:  // [P11a] прямий вибір входу з пульта
+        case Action::INPUT_PC:
+        case Action::INPUT_AUX:
+        case Action::INPUT_TV:
+            if (plain) selectInput(static_cast<uint8_t>(ir_input_select::directInputForAction(e.action)));
+            break;
         default:
             break;  // решта дій у екрані ігнорується
     }
@@ -2335,13 +2339,11 @@ void handleMainEvent(const Event& e) {
             break;
         case Action::ENC_CW:  adjustParam(AdjustTarget::Volume, +step); break;   // [Prompt 49a] завжди гучність
         case Action::ENC_CCW: adjustParam(AdjustTarget::Volume, -step); break;
-        case Action::INPUT_RADIO: if (plain) selectInput(inputs_cfg::kRadio); break;
-        case Action::INPUT_TV:    // [D2a] входу TV Box немає: дія лишається в enum (мапа IR), без дії
-            if (plain) APP_LOG("INPUT_TV ignored (no such input)\n");
-            break;
-        case Action::INPUT_PC:    if (plain) selectInput(inputs_cfg::kComputer); break;
-        case Action::INPUT_AUX:   // [D2a] Aux з пульта поки недоступний (дія не навчається): без дії
-            if (plain) APP_LOG("INPUT_AUX ignored (not mapped on remote)\n");
+        case Action::INPUT_RADIO:  // [P11a] прямий вибір входу з пульта
+        case Action::INPUT_PC:
+        case Action::INPUT_AUX:
+        case Action::INPUT_TV:
+            if (plain) selectInput(static_cast<uint8_t>(ir_input_select::directInputForAction(e.action)));
             break;
         default:
             APP_LOG("event ignored (not in Prompt 8 scope)\n");

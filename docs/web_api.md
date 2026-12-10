@@ -389,6 +389,10 @@ index_out_of_range | unknown_field` (з `field`).
 (з Prompt 22 `OK` і `BACK` навчаються й входять до цього переліку; дії енкодера `ENC_*` не навчаються —
 їх у переліку немає).
 
+Прямий вибір входу (P11a): `INPUT_RADIO` → вхід 0, `INPUT_PC` → 1, `INPUT_AUX` → 2, `INPUT_TV` → 3 (Player; імʼя дії історичне).
+Поводиться як кнопка «Source»: вимкнений маскою вхід не вибирається; у standby, під час навчання, OTA, `WifiSetup` і в списку станцій
+дія ігнорується; відтворення на Player не стартує. IR-приймач на пристрої поки не підключений, на залізі не перевірено.
+
 ### 6.1. `GET /api/ir/actions`
 
 Усі дії, які можна вивчити, зі станом:
@@ -437,7 +441,7 @@ index_out_of_range | unknown_field` (з `field`).
 Під час навчання пристрій лишається в режимі `IrLearn`, а команди керування (§4, `POST /api/balance` активного входу)
 відповідають `409 ir_learn_active`.
 
-> Дії `BASS_*`, `TREBLE_*`, `GAIN_*` і `INPUT_AUX` зарезервовані й **не навчаються** (їх немає в `GET /api/ir/actions`;
+> Дії `BASS_*`, `TREBLE_*`, `GAIN_*` зарезервовані й **не навчаються** (їх немає в `GET /api/ir/actions`;
 > `POST /api/ir/learn` з таким іменем → `400 not_learnable`). Дії `BALANCE_UP` / `BALANCE_DOWN` працюють (±1 дБ балансу).
 
 ---
@@ -949,7 +953,7 @@ POST /api/balance {"value":21}              -> 400 {"ok":false,"error":"out_of_r
 | `expected_array_of_4` (`inputNames`), 4/5 входів у `/api/inputs`, `/api/status.inputs` | `expected_array_of_3`, рівно 3 елементи |
 | `status.mode = "Menu"` без уточнення | `mode = "Menu"` + `menuContext` (`StationList` \| `EqBalance`) |
 
-Дії IR `BASS_*`, `TREBLE_*`, `GAIN_*`, `INPUT_AUX` зарезервовані й не навчаються (§6.5).
+Дії IR `BASS_*`, `TREBLE_*`, `GAIN_*` зарезервовані й не навчаються (§6.5).
 
 ---
 

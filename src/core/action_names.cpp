@@ -7,7 +7,7 @@ namespace action_names {
 namespace {
 
 // Порядок: як у IR_LEARNING.txt (список навчання), далі технічні дії.
-// [Prompt 49e] learnable = false також для дій без ефекту: INPUT_AUX (вхід AUX видалено) та
+// [Prompt 49e] learnable = false також для дій без ефекту:
 // зарезервованих BASS_* / TREBLE_* / GAIN_* (тембру й gain більше немає; AppController їх ігнорує).
 // Самі записи й порядок лишаються (імена потрібні для exportJson / importJson та старих мап у NVS).
 // BALANCE_UP / BALANCE_DOWN працюють (±1 дБ балансу активного входу) і лишаються learnable = true.
@@ -24,7 +24,7 @@ const Info kTable[] = {
     {Action::INPUT_RADIO, "INPUT_RADIO", true},
     {Action::INPUT_TV, "INPUT_TV", true},
     {Action::INPUT_PC, "INPUT_PC", true},
-    {Action::INPUT_AUX, "INPUT_AUX", false},  // [P49e] вхід AUX видалено
+    {Action::INPUT_AUX, "INPUT_AUX", true},   // [P11a] -> вхід 2 (Aux); INPUT_TV -> вхід 3 (Player)
     {Action::DIGIT_0, "DIGIT_0", true},
     {Action::DIGIT_1, "DIGIT_1", true},
     {Action::DIGIT_2, "DIGIT_2", true},
