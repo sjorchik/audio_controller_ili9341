@@ -76,7 +76,7 @@
   const ui = {
     card: g('grp-mplayer'), link: g('mp-link'), src: g('mp-src'), meta: g('mp-meta'), title: g('mp-title'), artist: g('mp-artist'),
     count: g('mp-count'), prog: g('mp-prog'), bar: g('mp-bar'), fill: g('mp-fill'), pos: g('mp-pos'), dur: g('mp-dur'),
-    msg: g('mp-msg'), err: g('mp-err'),
+    msg: g('mp-msg'), err: g('mp-err'), off: g('mp-off'),
     prev: g('mp-prev'), play: g('mp-play'), next: g('mp-next'), shuf: g('mp-shuf'), rep: g('mp-rep'),
   };
   if (!ui.card) return;                 // сторінка без картки (інша сторінка підключила файл) — нічого не робимо
@@ -85,6 +85,7 @@
   const S = {
     active: false,        // вхід Player активний і сторінка його показує
     locked: false,        // OTA / навчання IR / Wi-Fi setup: команди вимкнено
+    idle: false,          // P8e: інший зовнішній вхід — картка видима, але затемнена
     data: null,           // остання нормалізована відповідь GET /api/player
     rxAt: 0,              // Date.now() моменту її отримання
     cmdBusy: false,       // триває POST-команда
@@ -211,8 +212,15 @@
     const btIdle = live && d.source === 'bt' && d.bt !== 'connected';
     const showMeta = live;
     const showProg = live && d.source !== 'none' && !noMedia && !btIdle;
-    ui.meta.hidden = !showMeta;
-    ui.prog.hidden = !showProg;
+    ui.meta.hidden = !showMeta && !!d;
+    ui.prog.hidden = !showProg && !!d;
+    if (!d) {                          // P8e: порожні заготовки (затемнена картка / завантаження) — висота не стрибає
+      setText(ui.title, TXT.none); setText(ui.artist, ''); ui.count.hidden = true;
+      setText(ui.pos, TXT.timeUnknown); setText(ui.dur, TXT.timeUnknown);
+      ui.dur.hidden = false; ui.bar.hidden = false; ui.fill.style.width = '0';
+      setAttr(ui.bar, 'aria-valuenow', 0);
+      ui.prog.classList.remove('is-paused');
+    }
 
     if (showMeta) {
       const empty = d.source === 'none' || noMedia || btIdle;
@@ -229,7 +237,9 @@
       if (!(d.durMs > 0)) { setText(ui.dur, TXT.timeUnknown); }
     }
 
-    if (!d) setMsg(TXT.loading, false);
+    ui.link.hidden = S.idle;
+    if (S.idle) setMsg('', false);
+    else if (!d) setMsg(TXT.loading, false);
     else if (d.link !== 'online') setMsg(LINK_TEXT[d.link] || LINK_TEXT.offline, true);
     else if (!d.active) setMsg('', false);
     else if (d.source === 'none') setMsg(TXT.pickSource, false);
@@ -341,20 +351,26 @@
   });
 
   /* ---------- Звʼязок із home.js ---------- */
-  /* o.active — вхід Player активний і пристрій не в standby; o.locked — керування заблоковане (OTA / IR / Wi-Fi setup / немає звʼязку);
+  /* P8e: o.idle + o.idleText — показати затемнену неактивну картку з підказкою (без опитування).
+     o.active — вхід Player активний і пристрій не в standby; o.locked — керування заблоковане (OTA / IR / Wi-Fi setup / немає звʼязку);
      o.pollPaused — не опитувати (OTA, немає звʼязку з пристроєм). */
   function update(o) {
     const active = !!(o && o.active);
     S.locked = !!(o && o.locked);
     if (active !== S.active) {
       S.active = active;
-      ui.card.hidden = !active;
       if (!active) {                               // вихід із Player: усе забуваємо, щоб при поверненні не блимали старі дані
         S.data = null; S.errBase = null; S.cmdBusy = false;
         clearErr();
       }
     }
-    ui.card.disabled = S.locked;
+    S.idle = !active && !!(o && o.idle);
+    ui.card.hidden = !(active || S.idle);
+    ui.card.classList.toggle('is-disabled', S.idle);
+    if (S.idle) ui.card.setAttribute('aria-disabled', 'true'); else ui.card.removeAttribute('aria-disabled');
+    ui.off.hidden = !S.idle;
+    if (S.idle) setText(ui.off, o.idleText || '');
+    ui.card.disabled = S.locked || S.idle;      // disabled fieldset: без кліків і фокусу
     const wasOn = P.on;
     setPolling(active && !(o && o.pollPaused));
     if (wasOn && !P.on) emit(null);

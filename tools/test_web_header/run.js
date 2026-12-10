@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
+const { TextEncoder, TextDecoder } = require('node:util');
 const FakeTimers = require('@sinonjs/fake-timers');
 
 const WEB = path.resolve(__dirname, '..', '..', 'webui');
@@ -71,6 +72,7 @@ async function openPage(file, opts) {
   html = html.replace(/<script\s+src="[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, { url: 'http://192.168.0.108/' + (file === 'index.html' ? '' : file), pretendToBeVisual: true, runScripts: 'dangerously' });
   const win = dom.window;
+  Object.assign(win, { TextEncoder, TextDecoder });          // jsdom їх не має (settings.js)
   const clock = FakeTimers.withGlobal(win).install({ now: START, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   dev.startNow = win.Date.now();
   let hidden = false;

@@ -86,7 +86,7 @@ async function boot(devOver, opts) {
   const doc = win.document;
   const q = (id) => doc.getElementById(id);
   const env = {
-    dev, win, doc, q,
+    dev, win, doc, q, ctx,
     rows: (id) => q(id).querySelectorAll('li.file').length,
     cardHidden: () => q('grp-files').hidden,
     lists: () => dev.log.filter((r) => r.path === '/api/player/list' || r.path === '/api/player/folders'),
@@ -300,6 +300,63 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     await sleep(300);
     ok(e.dev.log.length > 10, 'було достатньо запитів для перевірки (' + e.dev.log.length + ')');
   });
+
+  console.log('18. P8e: значки файлів і папок');
+  {
+    const bad = '<svg onload=x()> & "q"';
+    const e = await boot({ files: [bad, 'b.mp3', 'c.mp3'], folders: [{ n: bad, from: 0, count: 3 }], cur: 1 });
+    await until(() => e.q('fl-grp').children.length === 1);
+    const marks = [...e.q('fl-all').querySelectorAll('.file-mark')];
+    ok(marks.length === 3 && marks.every((m) => m.textContent === '' && m.getAttribute('aria-hidden') === 'true'), 'у кожному рядку порожній декоративний значок');
+    ok(e.q('fl-all').children[0].querySelector('.file-name').textContent === bad, 'імʼя файлу буквально');
+    ok(e.q('fl-grp').querySelector('.folder-name').textContent === bad, 'імʼя папки буквально');
+    ok(!!e.q('fl-grp').querySelector('.folder-ico + .folder-name'), 'стрілка, далі папка зі значком');
+    ok(e.doc.querySelectorAll('#grp-files svg').length === 0, 'імена не стають розміткою');
+    ok(e.q('fl-all').querySelector('[aria-current="true"]').dataset.i === '1', 'поточний трек позначено');
+    const css = read('css/app.css');
+    ok(/\.folder-name::before\{--ico:url/.test(css) && /\.file-mark\{--ico:url/.test(css), 'CSS: значки папки й треку');
+    ok(/\[aria-current="true"\] \.file-mark\{--ico:url[^}]*var\(--accent\)/.test(css), 'CSS: акцентний значок поточного треку');
+    e.stop(); await sleep(60); e.close();
+  }
+
+  console.log('19. P8e: розкладка Головної й затемнення плеєра (з home.js)');
+  {
+    const e = await boot({}, { start: false });
+    const inputs = ['WiFi Radio', 'Computer', 'Aux', 'Player'].map((name, index) => ({ index, name, available: true, enabled: true, selectable: true }));
+    const status = { mode: 'Radio', standby: false, input: 3, inputName: 'Player', volume: 30, mute: false, streamStatus: 'Idle', track: '',
+      wifi: { connected: true, ssid: 'n', rssi: -50 }, station: { index: 0, count: 0, name: '' }, inputs };
+    const base = e.win.fetch;
+    e.win.fetch = async (url, init) => {
+      const p = new URL(url, 'http://dev.local').pathname;
+      if (p.startsWith('/api/player')) return base(url, init);
+      if (p === '/api/input') { status.input = JSON.parse(init.body).index; return respond(200, { ok: true }); }
+      if (p === '/api/status') return respond(200, Object.assign({}, status));
+      if (p === '/api/inputs') return respond(200, { inputs, enabledMask: 15, input: status.input });
+      return respond(200, p === '/api/stations' ? [] : { valid: false });
+    };
+    for (const f of ['js/nav.js', 'js/home.js']) new vm.Script(read(f), { filename: f }).runInContext(e.ctx);
+    const card = e.q('grp-mplayer');
+    const order = [...e.doc.querySelector('.home-grid .col').children].map((n) => n.id).join();
+    ok(order === 'grp-mplayer,grp-input,grp-volume', 'ліва колонка: Плеєр, Вхід, Гучність (' + order + ')');
+    const go = async (i) => { await until(() => e.q('inputs').children.length === 4); click(e.q('inputs').children[i]); await sleep(60); };
+    ok(await loaded(e) && !card.hidden && !card.classList.contains('is-disabled'), 'Player: картка активна, файли є');
+    for (const i of [1, 2]) {
+      await go(i);
+      const n = e.dev.log.length;
+      await sleep(150);
+      ok(!card.hidden && card.classList.contains('is-disabled') && card.disabled && card.getAttribute('aria-disabled') === 'true', inputs[i].name + ': картка затемнена');
+      ok([...card.querySelectorAll('button')].every((b) => b.matches(':disabled')), inputs[i].name + ': усі кнопки неактивні');
+      ok(e.q('mp-off').textContent === 'Плеєр доступний лише на вході «Player».' && !e.q('mp-off').hidden, 'підказка');
+      ok(e.q('mp-msg').hidden && !e.q('mp-meta').hidden && !e.q('mp-prog').hidden, 'заготовки замість «Завантаження…»');
+      ok(e.cardHidden(), 'файли приховані');
+      ok(e.dev.log.length === n, 'запитів /api/player* немає');
+    }
+    await go(3);
+    ok(await loaded(e) && !card.classList.contains('is-disabled') && !card.disabled && e.q('mp-off').hidden, 'повернення на Player знімає затемнення');
+    await go(0);
+    ok(card.hidden && !e.q('grp-player').hidden && e.cardHidden(), 'WiFi Radio: як раніше (радіоплеєр, без #grp-mplayer)');
+    e.stop(); await sleep(60); e.close();
+  }
 
   console.log('\nРезультат: ' + pass + ' ok, ' + fail + ' FAIL');
   process.exit(fail ? 1 : 0);

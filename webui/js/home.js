@@ -140,8 +140,10 @@
     ui.grpStations.disabled = locked || !radio;
     ui.grpVolume.disabled = locked;
     ui.grpInput.disabled = locked;
-    if (mediaCard) {                       // P4b: опитування GET /api/player лише поки картка видима й звʼязок із пристроєм є
-      mediaCard.update({ active: media && !standby, locked, pollPaused: lock === 'offline' || lock === 'ota' });
+    if (mediaCard) {                       // P4b: опитування GET /api/player лише на вході Player і поки звʼязок із пристроєм є
+      const idle = !radio && !media && !standby;    // P8e: Computer / Aux — картка затемнена, без опитування
+      const idleText = 'Плеєр доступний лише на вході «' + inputName(mediaCard.inputIndex, st.inputs) + '».';
+      mediaCard.update({ active: media && !standby, idle, idleText, locked, pollPaused: lock === 'offline' || lock === 'ota' });
     }
 
     // --- Плеєр ---
@@ -153,7 +155,7 @@
     const sn = st.station || {};
     setMarquee(ui.name, radio ? (sn.name || '—') : (st.inputName || '—'));  // station.name = назва зі списку (P20b)
     setMarquee(ui.track, radio ? (st.track || '') : '');
-    if (!radio) setText(ui.hint, 'Плеєр і станції доступні на вході «' + inputName(0, st.inputs) + '».');   // W1: окрема картка-підказка
+    if (!radio) setText(ui.hint, 'Станції доступні на вході «' + inputName(0, st.inputs) + '».');   // W1: окрема картка-підказка
     const active = radio && STREAM_ACTIVE.has(st.streamStatus);
     setIcon(ui.play, active ? 'pause' : 'play');
     setAttr(ui.play, 'aria-label', active ? 'Пауза' : 'Грати');

@@ -449,9 +449,12 @@ fieldset.group-bare{border:0;padding:0;margin:0}
   background:none;border:0;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .file-btn:hover{background:var(--surface-2)}
 .file-btn .idx{width:3em;flex:none;text-align:right;color:var(--muted);font-size:var(--fs-s)}
-.file-mark{flex:none;width:1em;color:var(--accent);font-size:var(--fs-s);visibility:hidden}
+.file-mark,.folder-name::before{width:16px;height:16px;background:var(--muted);
+  -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+.file-mark{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 3h8v4h-6v10a4 4 0 1 1-2-3.46z'/%3E%3C/svg%3E");flex:none}
+.folder-name::before{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 4h7l2 3h9v13H3z'/%3E%3C/svg%3E");content:"";display:inline-block;margin-right:var(--sp-2);vertical-align:-3px}
 .file-name{flex:1;min-width:0;overflow-wrap:anywhere}
-.station[aria-current="true"] .file-mark{visibility:visible}
+.station[aria-current="true"] .file-mark{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4l13 8-13 8z'/%3E%3C/svg%3E");background:var(--accent)}
 .station[aria-current="true"] .file-name{color:var(--accent);font-weight:600}
 .rows>.folder{border-top:1px solid var(--line)}
 .rows>.folder:first-child{border-top:0}
@@ -464,3 +467,9 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .folder>.card-pad{border-top:1px solid var(--line)}
 .folder .file-btn{padding-left:var(--sp-5)}
 .card-pad>.btn[data-more]{width:100%}
+
+/* --- P8e: картка плеєра на Computer / Aux. Тьмяніє вміст, підказка лишається читабельною. --- */
+.mp-off{margin-bottom:var(--sp-3)}
+fieldset.group.mp.is-disabled{opacity:1;pointer-events:none}
+.mp.is-disabled>:not(.mp-off){opacity:.4}
+.mp.is-disabled button:disabled{opacity:1}

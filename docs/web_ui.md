@@ -311,7 +311,7 @@ if (await confirmDialog('Перезапустити пристрій?', { okText
 
 ### 5.10. Головна: годинник і погода, плеєр і станції (W1)
 
-Порядок карток (з P8d картки годинника й погоди немає — вона в шапці, §5.12): вхід (`#grp-input`, чіпи) → гучність (`#grp-volume`, повзунок, «Без звуку») → плеєр (`#grp-player`) → станції (`#grp-stations`); на телефоні — одна колонка в цьому порядку, на комп'ютері (≥ 900 px) ліворуч вхід і гучність, праворуч плеєр і станції. Плеєр і станції показуються (`hidden` знімається) лише на вході WiFi Radio; на інших входах замість них картка-підказка `#card-hint`. VU на Головній немає. Годинник і погода з P8d живуть у шапці (§5.12), `home.js` їх не читає. Хелпери в `common.js` (без DOM): `parseDeviceLocal`, `formatClockHm`, `formatUaDate`, `weatherConditionUk`, `fmtTempC`, `fmtWindMs`, `fmtPressureMm`, `windArrowDeg`. Рядок «Weather data by Open-Meteo.com» із посиланням (вимога джерела даних) — у підвалі Головної.
+Порядок карток (з P8d картки годинника й погоди немає — вона в шапці, §5.12): плеєр media-модуля (`#grp-mplayer`, P8e) → вхід (`#grp-input`, чіпи) → гучність (`#grp-volume`) → радіо (`#grp-player`) → файли (`#grp-files`) → станції (`#grp-stations`); на телефоні — одна колонка в цьому порядку, на комп'ютері (≥ 900 px) ліворуч перші три, праворуч решта. На WiFi Radio `#grp-mplayer` прихований, радіо й станції праворуч. На Player картка активна. На Computer / Aux вона затемнена (клас `.is-disabled`, `disabled`, `aria-disabled`, підказка `#mp-off`, опитування немає), праворуч — підказка `#card-hint` про станції. Стан задає `home.js`: `MediaPlayerCard.update({ active, idle, idleText, locked, pollPaused })`. VU на Головній немає. Годинник і погода з P8d живуть у шапці (§5.12), `home.js` їх не читає. Хелпери в `common.js` (без DOM): `parseDeviceLocal`, `formatClockHm`, `formatUaDate`, `weatherConditionUk`, `fmtTempC`, `fmtWindMs`, `fmtPressureMm`, `windArrowDeg`. Рядок «Weather data by Open-Meteo.com» із посиланням (вимога джерела даних) — у підвалі Головної.
 
 ### 5.11. «Налаштування → Погода й місто» (W3)
 
@@ -386,7 +386,7 @@ poller.start();
 
 ## 10. Блок «Файли» на Головній (P8c)
 
-`index.html` (`fieldset#grp-files`, під карткою плеєра `#grp-mplayer`) + `js/filelist.js` (підключається ПІСЛЯ `player.js`, перед `home.js`) +
+`index.html` (`fieldset#grp-files`, з P8e — у правій колонці) + `js/filelist.js` (підключається ПІСЛЯ `player.js`, перед `home.js`) +
 блок «Файли» в кінці `app.css` і чотири причини в `REASONS` (`common.js`, з P8b). Окремої сторінки й пункту меню немає (скасовано власником).
 Лише читає список і запускає файл; нових ендпоінтів немає (контракт — web_api.md §18.1, §20). `home.js` не змінювався.
 
@@ -409,6 +409,7 @@ poller.start();
 - **Стани.** Модуль не `online` — повідомлення про звʼязок; `source` = `bt` — «Для Bluetooth списку файлів немає.»; `source` = `none` —
   «Виберіть джерело: SD, USB або BT.» (запитів немає); `ready` = `false` — «Список ще завантажується.»; `ready` і `total` = 0 —
   «На носії немає файлів.»; `truncated` — попередження `--warn` «Показано N файлів. Модуль віддає не всі файли носія.».
+- **Значки (P8e).** Лише CSS-маски з вбудованим SVG: `.file-mark` — ♪, у поточного треку ▶ (`--accent`); `.folder-name::before` — папка. `textContent` імен не змінюється.
 - **Безпека.** Імена файлів і папок — лише `el()` / `textContent` (атрибут `title` — через `setAttribute`).
 - **Обмеження.** Зміну носія, поки активний інший вхід, блок помічає лише після повернення на Player (список тоді читається заново).
   Вибір джерела SD / USB / BT — у картці плеєра, не тут. Перевірка в браузері: `tools/test_web_filelist/` (jsdom, мок пристрою).

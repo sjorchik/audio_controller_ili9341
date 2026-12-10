@@ -117,7 +117,7 @@
     const li = el('li', { class: 'station file', 'data-i': it.i },
       el('button', { type: 'button', class: 'file-btn', title: it.n },
         el('span', { class: 'idx num' }, it.i + 1),
-        el('span', { class: 'file-mark', 'aria-hidden': 'true' }, '\u25b6'),
+        el('span', { class: 'file-mark', 'aria-hidden': 'true' }),          // P8e: значок малює CSS
         el('span', { class: 'file-name' }, it.n)));
     if (P && it.i === P.cur) li.setAttribute('aria-current', 'true');
     return li;

@@ -36,53 +36,16 @@
     <p id="menu-note" class="note" role="status" hidden></p>
 
     <div class="home-grid">
-      <!-- Ліворуч (на телефоні — зверху): вхід, гучність -->
+      <!-- Ліворуч (на телефоні — зверху): плеєр (P8e), вхід, гучність -->
       <div class="col">
-        <fieldset id="grp-input" class="group card">
-          <legend class="card-title">Вхід</legend>
-          <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
-        </fieldset>
-
-        <fieldset id="grp-volume" class="group card">
-          <legend class="visually-hidden">Гучність</legend>
-          <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
-          <div class="vol-row">
-            <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
-            <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
-            <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
-          </div>
-          <button id="btn-mute" class="btn btn-mute" type="button" aria-pressed="false" data-icon="volume"><span>Без звуку</span></button>
-        </fieldset>
-      </div>
-
-      <!-- Праворуч (на телефоні — нижче): плеєр і станції — лише на вході WiFi Radio; на інших входах — картка-підказка -->
-      <div class="col">
-        <fieldset id="grp-player" class="group card hero">
-          <legend class="visually-hidden">Плеєр</legend>
-          <div class="hero-head">
-            <span id="badge" class="badge badge-muted">…</span>
-            <span id="input-name" class="muted"></span>
-          </div>
-          <div id="station-name" class="marquee hero-name"><span></span></div>
-          <div id="track" class="marquee hero-track"><span></span></div>
-          <div id="dial" class="dial" hidden>
-            <div class="dial-scale"><i id="dial-needle" class="dial-needle"></i></div>
-            <span id="dial-caption" class="muted dial-caption"></span>
-          </div>
-          <div class="transport">
-            <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
-            <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
-            <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
-          </div>
-        </fieldset>
-
-        <!-- P4b: картка media-плеєра (SD / USB / BT); показується лише на вході Player, керує нею js/player.js -->
+        <!-- P4b: картка media-плеєра (SD / USB / BT); активна на вході Player, затемнена на Computer / Aux (P8e), керує нею js/player.js -->
         <fieldset id="grp-mplayer" class="group card mp" hidden>
           <legend class="visually-hidden">Плеєр</legend>
           <div class="card-head">
             <h2 class="card-title">Плеєр</h2>
             <span id="mp-link" class="badge badge-muted">…</span>
           </div>
+          <p id="mp-off" class="mp-off hint" hidden></p>
           <div id="mp-src" class="seg chips mp-src" role="radiogroup" aria-label="Джерело"></div>
           <div id="mp-meta" class="mp-meta" hidden>
             <div id="mp-title" class="mp-title">—</div>
@@ -103,6 +66,44 @@
           <div class="mp-modes">
             <button id="mp-shuf" class="btn" type="button" aria-pressed="false" aria-label="Випадковий порядок: вимкнено">⇄ Shuffle</button>
             <button id="mp-rep" class="btn" type="button" aria-pressed="false" aria-label="Повтор: вимкнено">↻ Repeat</button>
+          </div>
+        </fieldset>
+
+        <fieldset id="grp-input" class="group card">
+          <legend class="card-title">Вхід</legend>
+          <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
+        </fieldset>
+
+        <fieldset id="grp-volume" class="group card">
+          <legend class="visually-hidden">Гучність</legend>
+          <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
+          <div class="vol-row">
+            <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
+            <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
+            <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
+          </div>
+          <button id="btn-mute" class="btn btn-mute" type="button" aria-pressed="false" data-icon="volume"><span>Без звуку</span></button>
+        </fieldset>
+      </div>
+
+      <!-- Праворуч (на телефоні — нижче): радіо і станції — на вході WiFi Radio; файли — на вході Player -->
+      <div class="col">
+        <fieldset id="grp-player" class="group card hero">
+          <legend class="visually-hidden">Плеєр</legend>
+          <div class="hero-head">
+            <span id="badge" class="badge badge-muted">…</span>
+            <span id="input-name" class="muted"></span>
+          </div>
+          <div id="station-name" class="marquee hero-name"><span></span></div>
+          <div id="track" class="marquee hero-track"><span></span></div>
+          <div id="dial" class="dial" hidden>
+            <div class="dial-scale"><i id="dial-needle" class="dial-needle"></i></div>
+            <span id="dial-caption" class="muted dial-caption"></span>
+          </div>
+          <div class="transport">
+            <button id="btn-prev" class="btn btn-icon btn-lg" type="button" aria-label="Попередня станція" data-icon="prev"></button>
+            <button id="btn-play" class="btn btn-primary btn-icon btn-xl" type="button" aria-label="Грати" data-icon="play"></button>
+            <button id="btn-next" class="btn btn-icon btn-lg" type="button" aria-label="Наступна станція" data-icon="next"></button>
           </div>
         </fieldset>
 
