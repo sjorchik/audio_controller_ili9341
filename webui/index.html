@@ -36,7 +36,7 @@
     <p id="menu-note" class="note" role="status" hidden></p>
 
     <div class="home-grid">
-      <!-- Ліворуч (на телефоні — зверху): плеєр (P8e), вхід, гучність -->
+      <!-- Ліворуч (на телефоні — зверху): плеєр (P8e) або радіо (P8e2) — одна з карток видима, вхід, гучність -->
       <div class="col">
         <!-- P4b: картка media-плеєра (SD / USB / BT); активна на вході Player, затемнена на Computer / Aux (P8e), керує нею js/player.js -->
         <fieldset id="grp-mplayer" class="group card mp" hidden>
@@ -69,25 +69,7 @@
           </div>
         </fieldset>
 
-        <fieldset id="grp-input" class="group card">
-          <legend class="card-title">Вхід</legend>
-          <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
-        </fieldset>
-
-        <fieldset id="grp-volume" class="group card">
-          <legend class="visually-hidden">Гучність</legend>
-          <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
-          <div class="vol-row">
-            <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
-            <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
-            <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
-          </div>
-          <button id="btn-mute" class="btn btn-mute" type="button" aria-pressed="false" data-icon="volume"><span>Без звуку</span></button>
-        </fieldset>
-      </div>
-
-      <!-- Праворуч (на телефоні — нижче): радіо і станції — на вході WiFi Radio; файли — на вході Player -->
-      <div class="col">
+        <!-- P8e2: радіо-картка (вхід WiFi Radio) стоїть там само, де на Player / Aux — «Плеєр»; на інших входах прихована home.js -->
         <fieldset id="grp-player" class="group card hero">
           <legend class="visually-hidden">Плеєр</legend>
           <div class="hero-head">
@@ -107,6 +89,25 @@
           </div>
         </fieldset>
 
+        <fieldset id="grp-input" class="group card">
+          <legend class="card-title">Вхід</legend>
+          <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
+        </fieldset>
+
+        <fieldset id="grp-volume" class="group card">
+          <legend class="visually-hidden">Гучність</legend>
+          <div class="vol-head"><span>Гучність</span><output id="vol-out" class="num" for="vol">0</output></div>
+          <div class="vol-row">
+            <button id="vol-dn" class="btn btn-icon" type="button" aria-label="Тихіше" data-icon="minus"></button>
+            <input id="vol" class="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
+            <button id="vol-up" class="btn btn-icon" type="button" aria-label="Гучніше" data-icon="plus"></button>
+          </div>
+          <button id="btn-mute" class="btn btn-mute" type="button" aria-pressed="false" data-icon="volume"><span>Без звуку</span></button>
+        </fieldset>
+      </div>
+
+      <!-- Праворуч (на телефоні — нижче): станції — на вході WiFi Radio; файли — на вході Player (P8e2: радіо-картка переїхала ліворуч) -->
+      <div class="col">
         <!-- P8c: блок «Файли» (список файлів SD / USB); показується лише на вході Player, керує ним js/filelist.js -->
         <fieldset id="grp-files" class="group card files" hidden>
           <legend class="visually-hidden">Файли</legend>

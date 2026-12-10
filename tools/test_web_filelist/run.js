@@ -337,7 +337,12 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     for (const f of ['js/nav.js', 'js/home.js']) new vm.Script(read(f), { filename: f }).runInContext(e.ctx);
     const card = e.q('grp-mplayer');
     const order = [...e.doc.querySelector('.home-grid .col').children].map((n) => n.id).join();
-    ok(order === 'grp-mplayer,grp-input,grp-volume', 'ліва колонка: Плеєр, Вхід, Гучність (' + order + ')');
+    ok(order === 'grp-mplayer,grp-player,grp-input,grp-volume', 'ліва колонка: Плеєр, Радіо, Вхід, Гучність (' + order + ')');   // P8e2: радіо-картка ліворуч
+    const rightCol = [...e.doc.querySelectorAll('.home-grid .col')][1];
+    const rightOrder = [...rightCol.children].map((n) => n.id).join();
+    ok(rightOrder === 'grp-files,grp-stations,card-hint', 'права колонка: Файли, Станції, підказка (' + rightOrder + ')');
+    const visible = (col) => [...col.children].filter((n) => !n.hidden).map((n) => n.id).join();
+    const leftCol = e.doc.querySelector('.home-grid .col');
     const go = async (i) => { await until(() => e.q('inputs').children.length === 4); click(e.q('inputs').children[i]); await sleep(60); };
     ok(await loaded(e) && !card.hidden && !card.classList.contains('is-disabled'), 'Player: картка активна, файли є');
     for (const i of [1, 2]) {
@@ -353,8 +358,25 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     }
     await go(3);
     ok(await loaded(e) && !card.classList.contains('is-disabled') && !card.disabled && e.q('mp-off').hidden, 'повернення на Player знімає затемнення');
+    ok(visible(leftCol) === 'grp-mplayer,grp-input,grp-volume' && visible(rightCol) === 'grp-files', 'Player: ліворуч Плеєр, Вхід, Гучність; праворуч Файли');
+    for (const i of [1, 2]) {
+      await go(i);
+      ok(visible(leftCol) === 'grp-mplayer,grp-input,grp-volume' && visible(rightCol) === 'card-hint', inputs[i].name + ': розкладка не змінилась (Плеєр затемнений, праворуч підказка)');
+    }
     await go(0);
     ok(card.hidden && !e.q('grp-player').hidden && e.cardHidden(), 'WiFi Radio: як раніше (радіоплеєр, без #grp-mplayer)');
+    ok(visible(leftCol) === 'grp-player,grp-input,grp-volume', 'WiFi Radio: ліворуч зверху радіо-картка, далі Вхід, Гучність (' + visible(leftCol) + ')');
+    ok(visible(rightCol) === 'grp-stations', 'WiFi Radio: праворуч лише «Станції» (' + visible(rightCol) + ')');
+    ok(leftCol.contains(e.q('grp-player')) && !rightCol.contains(e.q('grp-player')), 'радіо-картка в лівій колонці');
+    ok(!!(e.q('grp-player').compareDocumentPosition(e.q('grp-input')) & e.win.Node.DOCUMENT_POSITION_FOLLOWING), 'радіо-картка йде ПЕРЕД «Вхід»');
+    ok(rightCol.contains(e.q('grp-stations')), '«Станції» у правій колонці');
+    {
+      const n = e.dev.log.length;
+      await sleep(150);
+      ok(e.dev.log.length === n, 'WiFi Radio: нових запитів /api/player* немає');
+    }
+    ok(e.doc.querySelectorAll('#grp-player').length === 1 && e.doc.querySelectorAll('#btn-prev, #btn-play, #btn-next, #station-name, #track, #dial, #badge, #input-name').length === 8,
+       'радіо-картка не продубльована, усі її елементи на місці'); // жодного дубліката id після перенесення
     e.stop(); await sleep(60); e.close();
   }
 
