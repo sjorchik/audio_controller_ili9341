@@ -442,3 +442,30 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .pl-small{min-height:36px;font-size:var(--fs-s);padding:0 var(--sp-3)}
 .pl-ask{flex:1 1 100%}
 .pl-bt-state{font-weight:650;overflow-wrap:anywhere}
+
+/* --- «Файли» (P8b): список файлів плеєра. Лише додавання; токени W1. --- */
+.files-warn{color:var(--warn);font-size:var(--fs-s)}
+.files-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3)}
+.files-bar .seg{margin-top:0;flex:1 1 220px}
+.seg.files-src{flex-wrap:nowrap}
+.seg.files-src button{flex:none;min-height:36px;padding:0 var(--sp-3);pointer-events:none}
+.rows>.station.file{padding:0}
+.file-btn{display:flex;align-items:center;gap:var(--sp-3);width:100%;min-height:var(--tap);padding:var(--sp-2) var(--sp-4);
+  background:none;border:0;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.file-btn:hover{background:var(--surface-2)}
+.file-btn .idx{width:3em;flex:none;text-align:right;color:var(--muted);font-size:var(--fs-s)}
+.file-mark{flex:none;width:1em;color:var(--accent);font-size:var(--fs-s);visibility:hidden}
+.file-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.station[aria-current="true"] .file-mark{visibility:visible}
+.station[aria-current="true"] .file-name{color:var(--accent);font-weight:600}
+.rows>.folder{border-top:1px solid var(--line)}
+.rows>.folder:first-child{border-top:0}
+.folder-btn{display:flex;align-items:center;gap:var(--sp-3);width:100%;min-height:var(--tap);padding:var(--sp-2) var(--sp-4);
+  background:none;border:0;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.folder-btn:hover{background:var(--surface-2)}
+.folder-ico{flex:none;width:1em;color:var(--muted)}
+.folder-name{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.folder>.rows{border-top:1px solid var(--line)}
+.folder>.card-pad{border-top:1px solid var(--line)}
+.folder .file-btn{padding-left:var(--sp-5)}
+.card-pad>.btn[data-more]{width:100%}
