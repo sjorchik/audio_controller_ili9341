@@ -5,7 +5,6 @@
 const NAV_PAGES = [
   { id: 'home',     href: '/',                title: 'Головна',      enabled: true },
   { id: 'stations', href: '/stations.html',   title: 'Станції',      enabled: true },
-  { id: 'files',    href: '/files.html',      title: 'Файли',        enabled: true },
   { id: 'audio',    href: '/audio.html',      title: 'Аудіо',        enabled: true },
   { id: 'ir',       href: '/ir.html',         title: 'Пульт',        enabled: true  },
   { id: 'settings', href: '/settings.html',   title: 'Налаштування', enabled: true },

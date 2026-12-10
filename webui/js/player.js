@@ -93,6 +93,14 @@
   };
   const P = { on: false, timer: null, busy: false, again: false, fails: 0, tick: null };
 
+  /* P8c: слухачі стану для блоку «Файли» (js/filelist.js). fn(стан) після КОЖНОЇ прийнятої відповіді GET /api/player;
+     fn(null) — опитування зупинене (вихід із Player, standby, OTA, немає звʼязку). Нових запитів і таймерів немає. */
+  const listeners = [];
+  const pub = (d) => ({ link: d.link, active: d.active, source: d.source, state: d.state, cur: d.cur });
+  function emit(p) {
+    listeners.forEach((fn) => { try { fn(p); } catch (_) { /* помилка слухача не ламає картку */ } });
+  }
+
   /* ---------- Дані ---------- */
   /* Відповідь -> звичайний обʼєкт із типами, що не ламають рендер. Повертає null, якщо форма не та. */
   function norm(d) {
@@ -103,6 +111,7 @@
       active: d.active === true, link: d.link, source: s(d.source) || 'none', state: s(d.state) || 'idle',
       shuffle: d.shuffle === true, repeat: has(REPEAT_NEXT, d.repeat) ? d.repeat : 'off',
       sd: d.sd === true, usb: d.usb === true, bt: s(d.bt), btName: s(d.btName),
+      cur: Number.isInteger(d.cur) ? d.cur : -1,
       track: n(d.track), total: n(d.total), posMs: n(d.posMs), durMs: n(d.durMs), ageMs: n(d.ageMs),
       errCount: n(d.errCount), errCode: s(d.errCode), artist: s(d.artist), title: s(d.title),
     };
@@ -261,6 +270,7 @@
         S.rxAt = Date.now();
         checkModuleError(d);
         render();
+        emit(pub(d));
       }
       ok = true;
     } catch (e) {
@@ -345,10 +355,21 @@
       }
     }
     ui.card.disabled = S.locked;
+    const wasOn = P.on;
     setPolling(active && !(o && o.pollPaused));
+    if (wasOn && !P.on) emit(null);
     render();
   }
 
-  window.MediaPlayerCard = { inputIndex: MEDIA_CFG.inputIndex, update };
+  /* onState(fn): підписка (повтор останнього стану, якщо він уже є); refresh(): позачерговий GET /api/player
+     через наявне опитування (той самий механізм, що й після команди) — другого опитування немає. */
+  function onState(fn) {
+    if (typeof fn !== 'function') return;
+    listeners.push(fn);
+    if (P.on && S.data) { try { fn(pub(S.data)); } catch (_) { /* ігноруємо */ } }
+  }
+  function refresh() { pollSoon(MEDIA_CFG.afterCmdMs); }
+
+  window.MediaPlayerCard = { inputIndex: MEDIA_CFG.inputIndex, update, onState, refresh };
   render();
 })();

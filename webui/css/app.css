@@ -443,12 +443,12 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .pl-ask{flex:1 1 100%}
 .pl-bt-state{font-weight:650;overflow-wrap:anywhere}
 
-/* --- «Файли» (P8b): список файлів плеєра. Лише додавання; токени W1. --- */
-.files-warn{color:var(--warn);font-size:var(--fs-s)}
-.files-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3)}
-.files-bar .seg{margin-top:0;flex:1 1 220px}
-.seg.files-src{flex-wrap:nowrap}
-.seg.files-src button{flex:none;min-height:36px;padding:0 var(--sp-3);pointer-events:none}
+/* --- Блок «Файли» на Головній (P8c; логіка з P8b). Лише додавання; токени W1. --- */
+.files-warn{margin-bottom:var(--sp-3);color:var(--warn);font-size:var(--fs-s)}
+.seg.files-mode{margin-top:0;flex:none;flex-wrap:nowrap}
+.seg.files-mode button{flex:none;min-height:36px;padding:0 var(--sp-3);font-size:var(--fs-s)}
+.files-scroll{max-height:260px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:var(--r-m)}
+.files-count{margin-top:var(--sp-3)}
 .rows>.station.file{padding:0}
 .file-btn{display:flex;align-items:center;gap:var(--sp-3);width:100%;min-height:var(--tap);padding:var(--sp-2) var(--sp-4);
   background:none;border:0;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}

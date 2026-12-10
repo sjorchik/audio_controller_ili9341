@@ -1,16 +1,17 @@
 'use strict';
-/* Сторінка «Файли» (P8b; web_api.md §18.1, §20). Залежить від common.js і nav.js.
-   Правила: не більше ОДНОГО запиту до /api/player* у польоті (api.* — одна черга + послідовна логіка тут);
-   поточний файл `cur` — лише з GET /api/player (раз на pollMs), локально не вгадується.
+/* Блок «Файли» на «Головній» (P8c; web_api.md §18.1, §20). Підключається ПІСЛЯ player.js (і common.js), перед home.js.
+   Логіка списку перенесена зі сторінки P8b (files.js). Власного опитування GET /api/player тут НЕМАЄ:
+   стан (link, active, source, state, cur) приходить від картки плеєра через MediaPlayerCard.onState(fn);
+   fn(null) = вхід Player неактивний / опитування зупинене → запити припиняються, рядки з DOM прибираються, блок ховається.
+   Список (/list, /folders) періодично НЕ опитується: перша сторінка перечитується лише поки ready = false (не частіше retryMs).
+   Не більше ОДНОГО запиту до /api/player* у польоті: одна черга api.* + послідовні await; нові запити не стартують, поки йде попередній.
    Усе, що прийшло від пристрою (імена файлів і папок), вставляється ЛИШЕ через el() / textContent. */
 (() => {
   const CFG = {
-    pollMs: 3000,          // GET /api/player (і повтор списку, поки не ready); не частіше 3 с
-    playerTimeoutMs: 2500,
     pageSize: 50,          // limit списку (максимум за контрактом)
     timeoutMs: 6000,       // GET list / folders
     playTimeoutMs: 4000,
-    afterPlayMs: 400,      // пауза перед позачерговим GET /api/player після playfile
+    retryMs: 3000,         // не частіше за це повторюємо перше завантаження (ready = false, помилка)
     playGapMs: 350,        // playfile частіше ніж раз на ≈300 мс дає 503 busy
     maxFolderPages: 40,
   };
@@ -25,13 +26,16 @@
 
   const g = (id) => document.getElementById(id);
   const ui = {
-    card: g('card'), src: g('src'), srcHint: g('src-hint'), warn: g('warn'), bar: g('bar'), mode: g('mode'),
-    count: g('count'), msg: g('msg'), all: g('all'), moreAll: g('more-all'), btnAll: g('btn-all'), grp: g('grp'),
+    card: g('grp-files'), mode: g('fl-mode'), warn: g('fl-warn'), msg: g('fl-msg'), scroll: g('fl-scroll'),
+    all: g('fl-all'), moreAll: g('fl-more'), btnAll: g('fl-btn-all'), grp: g('fl-grp'), count: g('fl-count'),
   };
+  if (!ui.card) return;                           // сторінка без блоку — нічого не робимо
+  const MPC = window.MediaPlayerCard;
+  if (!MPC || typeof MPC.onState !== 'function') return;
 
-  let P = null;              // GET /api/player (нормалізований)
+  let P = null;              // останній стан від картки плеєра; null = Player неактивний
   let L = null;              // {id, truncated, total}; null = список не завантажено
-  let F = null;              // {folders, tail}; null = папки не завантажено
+  let F = null;              // {folders}; null = папки не завантажено
   let groups = [];           // групи режиму «За папками»
   let mode = 'all';
   let gen = 0;               // «покоління» списку: запізнілі відповіді відкидаємо
@@ -39,22 +43,14 @@
   let busy = false, playing = false, lastPlay = 0;
   let check = false;         // треба звірити id списку (змінилось джерело / скан / зв'язок)
   let note = false;          // після перезавантаження показати «Список змінився, оновлено.»
+  let nextTry = 0;           // не раніше цього моменту повторювати перше завантаження
   let shownCur = null;
 
   /* ---------- Дані ---------- */
-  function norm(d) {
-    if (!d || typeof d !== 'object' || typeof d.link !== 'string') return null;
-    return {
-      link: d.link, active: d.active === true,
-      source: typeof d.source === 'string' ? d.source : 'none',
-      state: typeof d.state === 'string' ? d.state : 'idle',
-      cur: Number.isInteger(d.cur) ? d.cur : -1,
-    };
-  }
   const okItem = (it) => !!it && Number.isInteger(it.i) && it.i >= 0 && typeof it.n === 'string';
 
   function reset() {
-    gen++; L = null; F = null; groups = []; allNext = 0; allDone = false; shownCur = null; check = false;
+    gen++; L = null; F = null; groups = []; allNext = 0; allDone = false; shownCur = null; check = false; nextTry = 0;
     ui.all.replaceChildren(); ui.grp.replaceChildren();
   }
   function changed() { note = true; reset(); render(); }
@@ -71,7 +67,7 @@
   async function loadFirst() {
     const my = gen;
     const d = await fetchList(0, CFG.pageSize);
-    if (!d || !d.ready) return;                       // ще не готово: повтор на наступному тіку
+    if (!d || !d.ready) { if (my === gen) nextTry = Date.now() + CFG.retryMs; return; }   // ще не готово: повтор не раніше retryMs
     L = { id: d.id, truncated: d.truncated === true, total: Number.isInteger(d.total) ? d.total : 0 };
     addRows(ui.all, d.items);
     allNext = d.items.length;
@@ -153,16 +149,13 @@
   }
 
   function render() {
-    const online = !!P && P.link === 'online';
-    const live = online && P.active;
-    const srcNow = live ? P.source : 'none';
-    [...ui.src.children].forEach((b) => setAttr(b, 'aria-checked', b.dataset.s === srcNow));
-    ui.srcHint.hidden = !(online && !P.active);
-
+    ui.card.hidden = !P;
+    if (!P) return;
+    const online = P.link === 'online';
     let msg = '';
-    if (!P) msg = 'Завантаження…';
-    else if (!online) msg = LINK_MSG[P.link] || LINK_MSG.offline;
-    else if (live && P.source === 'bt') msg = 'Для Bluetooth списку файлів немає.';
+    if (!online) msg = LINK_MSG[P.link] || LINK_MSG.offline;
+    else if (P.source === 'bt') msg = 'Для Bluetooth списку файлів немає.';
+    else if (P.source === 'none') msg = 'Виберіть джерело: SD, USB або BT.';
     else if (!L) msg = 'Список ще завантажується.';
     else if (L.total === 0) msg = 'На носії немає файлів.';
     const show = msg === '';
@@ -173,10 +166,12 @@
 
     ui.warn.hidden = !(show && L.truncated);
     if (show && L.truncated) setText(ui.warn, 'Показано ' + L.total + ' файлів. Модуль віддає не всі файли носія.');
-    ui.bar.hidden = !show;
+    ui.count.hidden = !show;
     if (show) setText(ui.count, noun(L.total, FILES) + (F ? ', ' + noun(F.folders, FOLDERS) : ''));
     [...ui.mode.children].forEach((b) => setAttr(b, 'aria-checked', b.dataset.m === mode));
+    ui.mode.hidden = !show;
 
+    ui.scroll.hidden = !show;
     ui.all.hidden = !show || mode !== 'all';
     ui.moreAll.hidden = ui.all.hidden || allDone;
     ui.btnAll.disabled = busy;
@@ -231,9 +226,9 @@
     playing = true; lastPlay = now;
     try {
       await api.post('/api/player/playfile', { index: i, id: L.id }, CFG.playTimeoutMs);
-      setTimeout(() => poller.now(), CFG.afterPlayMs);        // cur покаже наступний GET /api/player
+      MPC.refresh();                                          // cur покаже наступний GET /api/player (його робить картка плеєра)
     } catch (e) {
-      if (e instanceof ApiError && (e.code === 'stale_list' || e.reason === 'stale_list')) { changed(); poller.now(); }
+      if (e instanceof ApiError && (e.code === 'stale_list' || e.reason === 'stale_list')) { changed(); MPC.refresh(); }
       else {
         toast(errorText(e), 'error');
         if (e instanceof ApiError && e.code === 'list_not_ready') check = true;
@@ -257,30 +252,41 @@
     mode = b.dataset.m;
     render();
   });
-  ui.src.replaceChildren(...[['sd', 'SD'], ['usb', 'USB'], ['bt', 'BT']].map(([s, text]) =>
-    el('button', { type: 'button', role: 'radio', 'data-s': s, 'aria-checked': 'false', tabindex: '-1' }, text)));
 
-  /* ---------- Опитування ---------- */
-  async function tick() {
-    const d = norm(await api.get('/api/player', CFG.playerTimeoutMs));
-    if (!d) throw new Error('bad_response');
-    const prev = P;
-    P = d;
-    if (prev && L && (prev.source !== d.source || prev.link !== d.link || (prev.state === 'scan' && d.state !== 'scan'))) check = true;
-    markCur(); render();
-    if (d.link !== 'online' || (d.active && d.source === 'bt')) return;
+  /* ---------- Стан від картки плеєра ---------- */
+  /* Один крок завантаження за виклик (виклики приходять від опитування картки; свого таймера немає). */
+  async function step() {
+    if (busy || !P || P.link !== 'online' || P.source === 'bt' || P.source === 'none') return;
+    if (!L && Date.now() < nextTry) return;
+    busy = true;
+    const my = gen;
     try {
       if (!L) await loadFirst();
       else if (check) await recheck();
       else if (!F) await loadFolders(gen);
     } catch (e) {
-      if (e instanceof ApiError && (e.code === 'network' || e.code === 'timeout')) throw e;     // збій звʼязку — у пулер; решту повторимо на наступному тіку
+      if (my === gen) nextTry = Date.now() + CFG.retryMs;      // збій: повтор не раніше retryMs; помилка без тосту (фонове завантаження)
     }
+    busy = false;
     markCur(); render();
   }
-  const poller = createPoller(tick, { intervalMs: CFG.pollMs });
 
-  initShell('files');
+  /* Вихід із Player / зупинка опитування: запити припиняються (запізнілі відповіді відкидає gen), рядки з DOM прибираються. */
+  function release() {
+    P = null; note = false; mode = 'all';
+    reset();
+    render();
+  }
+
+  function onPlayerState(p) {
+    if (!p) { release(); return; }
+    const prev = P;
+    P = { link: p.link, active: p.active === true, source: p.source, state: p.state, cur: Number.isInteger(p.cur) ? p.cur : -1 };
+    if (prev && L && (prev.source !== P.source || prev.link !== P.link || (prev.state === 'scan' && P.state !== 'scan'))) check = true;
+    markCur(); render();
+    step();
+  }
+
+  MPC.onState(onPlayerState);
   render();
-  poller.start();
 })();
