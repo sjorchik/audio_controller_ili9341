@@ -36,30 +36,8 @@
     <p id="menu-note" class="note" role="status" hidden></p>
 
     <div class="home-grid">
-      <!-- Ліворуч (на телефоні — зверху): годинник і погода, вхід, гучність -->
+      <!-- Ліворуч (на телефоні — зверху): вхід, гучність -->
       <div class="col">
-        <section id="card-clock" class="card wx-card" aria-label="Час і погода">
-          <div class="wx-top">
-            <div class="wx-clock">
-              <div id="clk-time" class="clk-time num">--:--</div>
-              <div id="clk-date" class="clk-date">Час невідомий</div>
-            </div>
-            <div class="wx-now">
-              <div id="wx-city" class="wx-city"></div>
-              <div class="wx-temp-row">
-                <span id="wx-temp" class="wx-temp num">--</span>
-                <span id="wx-cond" class="wx-cond"></span>
-              </div>
-            </div>
-          </div>
-          <dl class="wx-stats">
-            <div class="wx-stat"><dt>Вітер</dt><dd><span id="wx-arrow" class="wx-arrow" data-icon="arrow-up" hidden></span><span id="wx-wind">--</span></dd></div>
-            <div class="wx-stat"><dt>Вологість</dt><dd id="wx-hum">--</dd></div>
-            <div class="wx-stat"><dt>Тиск</dt><dd id="wx-press">--</dd></div>
-          </dl>
-          <p class="wx-credit">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
-        </section>
-
         <fieldset id="grp-input" class="group card">
           <legend class="card-title">Вхід</legend>
           <div id="inputs" class="seg chips" role="radiogroup" aria-label="Вхід"></div>
@@ -165,6 +143,7 @@
       </div>
     </div>
   </div>
+  <p class="page-credit wx-credit">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></p>
 </main>
 
 <script src="/js/common.js"></script>

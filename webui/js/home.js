@@ -1,6 +1,7 @@
 'use strict';
 /* Сторінка «Головна» (Prompt 19; P51a: без аудіочіпа / тембру; D2b: 4 входи, кількість — з відповіді API;
-     W1: годинник і погода зверху, плеєр і станції лише на вході WiFi Radio). Залежить від common.js і nav.js. */
+     W1: плеєр і станції лише на вході WiFi Radio; P8d: годинник і погода переїхали в шапку — common.js).
+     Залежить від common.js і nav.js. */
 (() => {
   const STREAM = {
     Idle: ['Зупинено', ''], Connecting: ['Підключення…', 'badge-warn'],
@@ -18,8 +19,6 @@
     prev: g('btn-prev'), play: g('btn-play'), next: g('btn-next'),
     vol: g('vol'), volOut: g('vol-out'), volDn: g('vol-dn'), volUp: g('vol-up'), mute: g('btn-mute'),
     inputs: g('inputs'), cardHint: g('card-hint'),
-    wxCard: g('card-clock'), clkTime: g('clk-time'), clkDate: g('clk-date'), wxCity: g('wx-city'), wxTemp: g('wx-temp'), wxCond: g('wx-cond'),
-    wxArrow: g('wx-arrow'), wxWind: g('wx-wind'), wxHum: g('wx-hum'), wxPress: g('wx-press'),
     stCount: g('st-count'), stRefresh: g('st-refresh'), stSearch: g('st-search'), stList: g('st-list'), stEmpty: g('st-empty'),
   };
 
@@ -358,87 +357,12 @@
     command('/api/player/station', { index: i });
   });
 
-  /* ---------- Годинник і погода (W1) ---------- */
-  /* Синхронізація: GET /api/time + GET /api/weather раз на CONFIG.clockSyncMs. Окремого таймера немає: перевірка йде з циклу
-     опитування статусу (він сам стоїть на паузі, коли вкладка прихована). У standby блок не показується й не опитується.
-     Між синхронізаціями час тікає локально (clockTick раз на секунду). Помилка запиту лишає останні значення. */
-  const clk = { base: null };                              // {ms, at}: умовні UTC-мс пристрою на мить at (Date.now())
-  const wxs = { data: null, at: 0, key: '' };              // остання відповідь /api/weather, момент її отримання, ключ рядка міста
-  const sync = { running: false, nextAt: 0 };
-
-  function applyTime(t) {
-    const ms = t && t.valid === true ? parseDeviceLocal(t.date, t.local) : null;
-    clk.base = ms === null ? null : { ms, at: Date.now() };
-  }
-
-  function renderClock() {
-    const base = clk.base;
-    if (!base) { setText(ui.clkTime, '--:--'); setText(ui.clkDate, 'Час невідомий'); return; }
-    const ms = base.ms + (Date.now() - base.at);
-    setText(ui.clkTime, formatClockHm(ms));
-    setText(ui.clkDate, formatUaDate(ms));
-  }
-
-  function updateWeatherStale() {
-    const d = wxs.data;
-    const age = d && d.valid && typeof d.ageMs === 'number' ? d.ageMs + (Date.now() - wxs.at) : 0;
-    ui.wxCard.classList.toggle('is-stale', age > CONFIG.weatherStaleMs);
-  }
-
-  function renderWeather() {
-    const d = wxs.data;
-    const configured = !!(d && d.configured);
-    const ok = !!(d && d.valid);
-    // Рядок міста: назва, або «Місто не задано» з посиланням на «Налаштування»; перебудовуємо лише при зміні
-    const key = !d ? 'none' : configured ? 'city:' + d.city : 'unset';
-    if (key !== wxs.key) {
-      wxs.key = key;
-      if (!d) ui.wxCity.replaceChildren();
-      else if (configured) ui.wxCity.replaceChildren(String(d.city || ''));
-      else {
-        const p = pageById('settings');
-        ui.wxCity.replaceChildren('Місто не задано',
-          el('a', { class: 'wx-city-link', href: ((p && p.href) || '/settings.html').split('#')[0] + '#city' }, (p && p.title) || 'Налаштування'));
-      }
-    }
-    setText(ui.wxTemp, ok ? fmtTempC(d.tempC) : '--');
-    setText(ui.wxCond, ok ? weatherConditionUk(d.condition) : configured ? 'Немає даних' : '');
-    setText(ui.wxWind, ok ? fmtWindMs(d.windMs) : '--');
-    const dirOk = ok && typeof d.windDirDeg === 'number' && isFinite(d.windDirDeg);
-    ui.wxArrow.hidden = !dirOk;
-    if (dirOk) ui.wxArrow.style.transform = 'rotate(' + windArrowDeg(d.windDirDeg) + 'deg)';
-    setText(ui.wxHum, ok && typeof d.humidity === 'number' ? d.humidity + '%' : '--');
-    setText(ui.wxPress, ok ? fmtPressureMm(d.pressureHpa) : '--');
-    updateWeatherStale();
-  }
-
-  async function syncClockWeather() {
-    sync.running = true;
-    let ok = true;
-    try { applyTime(await api.get('/api/time')); } catch (e) { ok = false; }
-    try { wxs.data = await api.get('/api/weather'); wxs.at = Date.now(); } catch (e) { ok = false; }
-    sync.running = false;
-    sync.nextAt = Date.now() + (ok ? CONFIG.clockSyncMs : CONFIG.clockRetryMs);
-    renderClock();
-    renderWeather();
-  }
-  function maybeSyncClockWeather() {
-    if (sync.running || document.hidden || isStandby() || Date.now() < sync.nextAt) return;
-    syncClockWeather();                    // без await: цикл опитування статусу не блокується
-  }
-  function clockTick() {
-    if (document.hidden) return;
-    renderClock();
-    updateWeatherStale();
-  }
-
   /* ---------- Опитування ---------- */
   async function refreshStatus() {
     st = await api.get('/api/status');
     syncInputs(st.input);
     render();
     maybeLoadStations();
-    maybeSyncClockWeather();
   }
   const poller = createPoller(refreshStatus, { intervalMs: CONFIG.pollStatusMs });
 
@@ -446,9 +370,6 @@
   onConnectionChange(render);
   onInputsChange(() => { if (st) render(); });
   render();
-  renderClock();
-  renderWeather();
-  setInterval(clockTick, 1000);
   poller.start();
 })();
 

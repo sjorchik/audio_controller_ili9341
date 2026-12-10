@@ -35,7 +35,7 @@ a{color:var(--accent)}
 .topbar{position:sticky;top:0;z-index:20;background:var(--header);border-bottom:1px solid var(--line);
   padding:var(--sp-2) var(--sp-4) 0}
 .topbar-row{display:flex;align-items:center;gap:var(--sp-3);max-width:960px;margin:0 auto}
-.brand{flex:1;font-size:1.05rem;font-weight:650;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand{flex:1;min-width:5.5em;font-size:1.05rem;font-weight:650;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav{display:flex;gap:var(--sp-1);max-width:960px;margin:0 auto;overflow-x:auto;scrollbar-width:none}
 .nav::-webkit-scrollbar{display:none}
 .nav a,.nav span{flex:none;display:flex;align-items:center;gap:6px;min-height:var(--tap);padding:0 var(--sp-3);
@@ -174,27 +174,22 @@ fieldset.group[disabled] *{cursor:not-allowed}
 .seg.chips{margin-top:0}
 .seg.chips button{flex:1 1 auto;max-width:100%;padding:0 var(--sp-4);border-radius:99px}
 
-/* --- Головна: годинник і погода --- */
-.wx-card{display:grid;gap:var(--sp-3)}
-.wx-top{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--sp-3) var(--sp-5)}
-.wx-clock{flex:0 0 auto;min-width:0}
-.clk-time{font-size:clamp(2.6rem,11vw,3.6rem);font-weight:650;line-height:1;letter-spacing:-.02em}
-.clk-date{margin-top:var(--sp-2);color:var(--muted)}
-.wx-now{flex:1 1 150px;min-width:0}
-.wx-city{color:var(--muted);font-size:var(--fs-s);line-height:1.3;min-height:1.3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wx-city-link{margin-left:var(--sp-2)}
-.wx-temp-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--sp-3);margin-top:var(--sp-1)}
-.wx-temp{font-size:var(--fs-xl);font-weight:650;line-height:1.1}
-.wx-cond{color:var(--muted)}
-.wx-stats{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:var(--sp-3);margin:0;padding-top:var(--sp-3);
-  border-top:1px solid var(--line)}
-.wx-stat dt{font-size:var(--fs-xs);color:var(--muted)}
-.wx-stat dd{margin:0;font-variant-numeric:tabular-nums;white-space:nowrap}
-.wx-arrow{display:inline-block;width:16px;height:16px;margin-right:var(--sp-1);vertical-align:-2px;color:var(--accent);transition:transform .3s}
-.wx-arrow svg{display:block;width:100%;height:100%}
+/* --- Шапка: час і погода (P8d) --- */
+.hdr-wx{display:flex;align-items:center;gap:var(--sp-2);flex:0 1 auto;min-width:0}
+.hdr-time{font-size:1.25rem;font-weight:650;line-height:1;letter-spacing:-.01em;white-space:nowrap}
+.hdr-info{display:flex;flex-direction:column;min-width:0;font-size:var(--fs-xs);line-height:1.25;color:var(--muted)}
+.hdr-now{display:flex;gap:var(--sp-1);min-width:0}
+.hdr-temp{flex:none;white-space:nowrap}
+.hdr-cond,.hdr-city{min-width:0;max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdr-city a{color:inherit}
+.hdr-wx.is-stale .hdr-info{opacity:.5}
+@media (max-width:520px){.hdr-city{display:none}}
+@media (max-width:420px){.hdr-cond{display:none}.topbar-row{gap:var(--sp-2)}}
+
+/* Рядок «Weather data by Open-Meteo.com» (Головна, Система; на «Налаштуваннях» — у картці погоди) */
 .wx-credit{font-size:var(--fs-xs);color:var(--muted)}
 .wx-credit a{color:var(--muted)}
-.wx-card.is-stale .wx-now,.wx-card.is-stale .wx-stats{opacity:.5}
+.page-credit{margin-top:var(--sp-4)}
 
 /* --- Головна: плеєр --- */
 .hero-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-bottom:var(--sp-3)}
@@ -208,7 +203,7 @@ fieldset.group[disabled] *{cursor:not-allowed}
   .marquee.is-scrolling>span{animation:none}
   .marquee{text-overflow:ellipsis}
   .progress>i{transition:none}
-  .wx-arrow,.dial-needle,.switch input[type="checkbox"],.switch input[type="checkbox"]::after{transition:none}
+  .dial-needle,.switch input[type="checkbox"],.switch input[type="checkbox"]::after{transition:none}
 }
 .dial{margin-top:var(--sp-4)}
 .dial-scale{position:relative;height:22px;border-bottom:2px solid var(--line);

@@ -24,7 +24,7 @@ const CONFIG = {
   marqueePxPerSec: 40,       // швидкість біжучого рядка
   marqueePauseS: 2,          // пауза на краях біжучого рядка
   resizeDebounceMs: 150,
-  // --- Головна: годинник і погода (W1; web_api.md §16, §17) ---
+  // --- Шапка: годинник і погода (W1; з P8d — на всіх сторінках; web_api.md §16, §17) ---
   clockSyncMs: 60000,        // GET /api/time + GET /api/weather раз на хвилину (між ними час тікає локально щосекунди)
   clockRetryMs: 30000,       // повтор після невдалої синхронізації
   weatherStaleMs: 7200000,   // дані погоди старші за 2 год показуємо приглушено
@@ -32,6 +32,8 @@ const CONFIG = {
   weatherSearchPollMs: 700,  // GET /api/weather/search під час пошуку міста
   weatherSearchTimeoutMs: 12000, // скільки чекати результат пошуку, перш ніж здатися
   hpaToMmHg: 0.750062,       // 1 гПа = 0,750062 мм рт. ст. (рішення власника 2026-11-28)
+  headerStatusMaxAgeMs: 10000, // P8d: шапка сама читає /api/status, лише якщо сторінка не опитувала його довше за цей час
+  headerStatusMinGapMs: 5000,  // P8d: і не частіше за цей період
   // --- Станції (Prompt 20) ---
   stationsPollMs: 3000,      // повільніше опитування /api/status на сторінці «Станції»
   stationsWriteTimeoutMs: 10000, // POST/PUT/DELETE/move (запис у flash)
@@ -468,7 +470,7 @@ const api = (() => {
 
   return {
     base: () => base,
-    get: (path, timeoutMs) => enqueue(() => run('GET', path, undefined, timeoutMs)),
+    get: (path, timeoutMs) => hdrTap(path, enqueue(() => run('GET', path, undefined, timeoutMs))),
     post: (path, body, timeoutMs) => enqueue(() => run('POST', path, body === undefined ? {} : body, timeoutMs)),
     put: (path, body, timeoutMs) => enqueue(() => run('PUT', path, body === undefined ? {} : body, timeoutMs)),
     del: (path, timeoutMs) => enqueue(() => run('DELETE', path, undefined, timeoutMs)),
@@ -766,11 +768,181 @@ function noteInputError(e) {
   if (e instanceof ApiError && (e.reason === 'input_disabled' || e.code === 'input_disabled')) loadInputs().catch(() => {});
 }
 
+/* ---------- Шапка: час, погода, standby (P8d) ---------- */
+/* ОДНА шапка на всі сторінки: initShell() добудовує в .topbar-row блок «час + погода» (#hdr-wx) і, якщо в розмітці її
+   немає, кнопку живлення #btn-power (на «Головній» вона вже є в index.html, нею керує home.js).
+   Нових опитувачів немає:
+   - standby береться з відповідей GET /api/status, які сторінка й так читає (api.get -> hdrTap); лише якщо сторінка
+     не питала статус довше CONFIG.headerStatusMaxAgeMs, шапка читає його сама, не частіше за headerStatusMinGapMs;
+   - час: раз на CONFIG.clockSyncMs — GET /api/time, між синхронізаціями він тікає в браузері (щосекунди, без запитів);
+   - погода: той самий цикл — GET /api/weather; будь-яка інша відповідь GET /api/weather (наприклад, на сторінці
+     «Налаштування → Погода й місто») теж оновлює шапку без додаткового запиту.
+   Усі запити йдуть через api (одна послідовна черга: не більше одного запиту в польоті на вкладку).
+   Прихована вкладка й зв'язок «офлайн» — пауза. Помилка — тиха: «—» замість температури, час іде з локального таймера. */
+const hdr = {
+  built: false, ownPower: false,
+  box: null, time: null, temp: null, cond: null, city: null, power: null,
+  clk: null,                                   // {ms, at}: умовні UTC-мс пристрою на мить at (Date.now())
+  wx: null, wxAt: 0, wxFail: false, wxKey: '', // остання відповідь GET /api/weather, момент її отримання, збій запиту, ключ рядка міста
+  st: null, stAt: 0, stTried: 0, stBusy: false,// остання відповідь GET /api/status (від будь-кого) і резервне читання
+  sync: { running: false, nextAt: 0 },
+  powerBusy: false,
+};
+
+/* Підслуховує успішні GET /api/status і GET /api/weather (api.get). Збій рендера не має ламати запит сторінки. */
+function hdrTap(path, promise) {
+  if (path !== '/api/status' && path !== '/api/weather') return promise;
+  return promise.then((d) => {
+    try {
+      if (d && typeof d === 'object' && !Array.isArray(d)) {
+        if (path === '/api/status') { hdr.st = d; hdr.stAt = Date.now(); hdrRenderPower(); }
+        else { hdr.wx = d; hdr.wxAt = Date.now(); hdr.wxFail = false; hdrRenderWeather(); }
+      }
+    } catch (_) { /* шапка не критична */ }
+    return d;
+  });
+}
+
+function hdrBuild() {
+  const row = $('.topbar-row');
+  if (hdr.built || !row) return;
+  hdr.built = true;
+  hdr.time = el('span', { id: 'hdr-time', class: 'hdr-time num' }, '--:--');
+  hdr.temp = el('span', { id: 'hdr-temp', class: 'hdr-temp' }, '\u2014');
+  hdr.cond = el('span', { id: 'hdr-cond', class: 'hdr-cond' });
+  hdr.city = el('span', { id: 'hdr-city', class: 'hdr-city' });
+  hdr.box = el('div', { id: 'hdr-wx', class: 'hdr-wx', role: 'group', 'aria-label': 'Час і погода' },
+    hdr.time, el('span', { class: 'hdr-info' }, el('span', { class: 'hdr-now' }, hdr.temp, hdr.cond), hdr.city));
+  row.insertBefore(hdr.box, $('#wifi', row));
+  hdr.power = $('#btn-power', row);
+  if (!hdr.power) {
+    hdr.ownPower = true;
+    hdr.power = el('button', { id: 'btn-power', class: 'btn btn-icon', type: 'button', 'aria-pressed': 'false',
+      'aria-label': 'Живлення', 'data-icon': 'power', disabled: true, onclick: hdrTogglePower });
+    row.append(hdr.power);
+  }
+  hdr.stAt = Date.now();                       // перше резервне читання статусу — не раніше ніж через headerStatusMaxAgeMs
+  onConnectionChange(hdrRenderPower);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) hdrTick(); });
+  setInterval(hdrTick, 1000);
+  hdrRenderClock(); hdrRenderWeather(); hdrRenderPower();
+}
+
+/* ---- живлення ---- */
+function hdrIsStandby() { const s = hdr.st; return !!s && (s.standby === true || s.mode === 'Standby'); }
+
+function hdrRenderPower() {
+  if (!hdr.ownPower) return;                    // «Головна»: кнопку малює й обробляє home.js
+  const s = hdr.st;
+  hdr.power.disabled = !s || connection.offline || hdr.powerBusy || s.mode === 'OtaUpdate' || s.mode === 'IrLearn';
+  setAttr(hdr.power, 'aria-pressed', !hdrIsStandby());
+  setAttr(hdr.power, 'title', hdrIsStandby() ? 'Увімкнути' : 'У режим очікування');
+}
+
+async function hdrTogglePower() {
+  if (hdr.powerBusy) return;
+  hdr.powerBusy = true; hdrRenderPower();
+  try {
+    const r = await api.post('/api/power', { state: 'toggle' });
+    if (r && r.state && hdr.st) { hdr.st.mode = r.state.mode; hdr.st.standby = r.state.standby; }
+  } catch (e) {
+    toast(errorText(e), 'error');
+  }
+  hdr.powerBusy = false; hdrRenderPower();
+}
+
+/* ---- час ---- */
+/* Невалідний час пристрою (ще не синхронізований) не затирає попередню точку відліку: годинник іде від останньої валідної. */
+function hdrApplyTime(t) {
+  const ms = t && t.valid === true ? parseDeviceLocal(t.date, t.local) : null;
+  if (ms !== null) hdr.clk = { ms, at: Date.now() };
+}
+
+function hdrDeviceMs() { return hdr.clk ? hdr.clk.ms + (Date.now() - hdr.clk.at) : null; }
+
+/* Підказка блока (title): дата й дані, яких у шапці немає (вітер, вологість, тиск). */
+function hdrRenderTitle(ms) {
+  const parts = [];
+  if (ms !== null) parts.push(formatUaDate(ms));
+  const d = hdr.wx;
+  if (d && d.valid && !hdr.wxFail) {
+    if (typeof d.windMs === 'number') parts.push('вітер ' + fmtWindMs(d.windMs));
+    if (typeof d.humidity === 'number') parts.push('вологість ' + d.humidity + '%');
+    if (typeof d.pressureHpa === 'number') parts.push('тиск ' + fmtPressureMm(d.pressureHpa));
+  }
+  if (parts.length) setAttr(hdr.box, 'title', parts.join(' \u00b7 '));
+  else hdr.box.removeAttribute('title');
+}
+
+function hdrRenderClock() {
+  if (!hdr.built) return;
+  const ms = hdrDeviceMs();
+  setText(hdr.time, ms === null ? '--:--' : formatClockHm(ms));
+  hdrRenderTitle(ms);
+}
+
+/* ---- погода ---- */
+function hdrUpdateStale() {
+  const d = hdr.wx;
+  const age = d && d.valid && typeof d.ageMs === 'number' ? d.ageMs + (Date.now() - hdr.wxAt) : 0;
+  hdr.box.classList.toggle('is-stale', age > CONFIG.weatherStaleMs);
+}
+
+function hdrRenderWeather() {
+  if (!hdr.built) return;
+  const d = hdr.wx;
+  const configured = !!(d && d.configured);
+  const ok = !!(d && d.valid) && !hdr.wxFail;
+  const t = ok ? fmtTempC(d.tempC) : '--';
+  setText(hdr.temp, t === '--' ? '\u2014' : t);
+  setText(hdr.cond, ok ? weatherConditionUk(d.condition) : '');
+  // Рядок міста: назва, або «Місто не задано» з посиланням на «Налаштування»; перебудовуємо лише при зміні
+  const key = !d ? 'none' : configured ? 'city:' + d.city : 'unset';
+  if (key !== hdr.wxKey) {
+    hdr.wxKey = key;
+    if (!d) hdr.city.replaceChildren();
+    else if (configured) hdr.city.replaceChildren(String(d.city || ''));
+    else {
+      const p = typeof pageById === 'function' ? pageById('settings') : null;
+      hdr.city.replaceChildren(el('a', { href: ((p && p.href) || '/settings.html').split('#')[0] + '#city' }, 'Місто не задано'));
+    }
+  }
+  hdrUpdateStale();
+  hdrRenderClock();
+}
+
+/* ---- опитування ---- */
+async function hdrSync() {
+  hdr.sync.running = true;
+  let ok = true;
+  try { hdrApplyTime(await api.get('/api/time')); } catch (_) { ok = false; }
+  try { await api.get('/api/weather'); } catch (_) { ok = false; hdr.wxFail = true; }   // успішну відповідь кладе hdrTap
+  hdr.sync.running = false;
+  hdr.sync.nextAt = Date.now() + (ok ? CONFIG.clockSyncMs : CONFIG.clockRetryMs);
+  hdrRenderWeather();
+}
+
+async function hdrFetchStatus() {
+  hdr.stBusy = true; hdr.stTried = Date.now();
+  try { await api.get('/api/status'); } catch (_) { /* резервне читання: тиша */ }   // успішну відповідь кладе hdrTap
+  hdr.stBusy = false;
+}
+
+function hdrTick() {
+  if (!hdr.built || document.hidden) return;     // прихована вкладка: ні запитів, ні перемальовування
+  hdrRenderClock(); hdrUpdateStale();
+  if (connection.offline || (hdr.st && hdr.st.mode === 'OtaUpdate')) return;
+  const now = Date.now();
+  if (!hdr.sync.running && now >= hdr.sync.nextAt) hdrSync();
+  else if (!hdr.stBusy && now - hdr.stAt > CONFIG.headerStatusMaxAgeMs && now - hdr.stTried >= CONFIG.headerStatusMinGapMs) hdrFetchStatus();
+}
+
 /* ---------- Каркас сторінки ---------- */
-/* initShell('home'): заголовок, іконки, навігація (nav.js), dev-банер. */
+/* initShell('home'): заголовок, шапка (P8d), іконки, навігація (nav.js), dev-банер. */
 function initShell(activeId) {
   const brand = $('#brand');
   if (brand) brand.textContent = CONFIG.deviceName;
+  hdrBuild();                              // P8d: час, погода, кнопка живлення (до hydrateIcons: іконка кнопки)
   hydrateIcons();
   if (typeof renderNav === 'function') renderNav(activeId);
   if (api.base()) setBanner('dev', 'Режим розробки: пристрій ' + api.base().slice(7), 'info');
