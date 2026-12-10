@@ -535,26 +535,13 @@
   /* P5B-PURE-BEGIN */
   const PL = { lvlMin: -40, lvlMax: 0, warnAboveDb: -20, autoDef: true, debounceMs: 300, timeoutMs: 4000, btPollMs: 2000, btPollMaxMs: 30000 };
   const PL_SLOTS = [['sd', 'SD'], ['usb', 'USB'], ['bt', 'BT']];
-  const PL_ERR = {
-    link_not_online: 'Модуль плеєра не відповідає',
-    not_bt_source: 'Спершу виберіть джерело BT на Головній',
-    bt_busy: 'Телефон уже підключений або BT зайнятий',
-    busy: 'Пристрій зайнятий, спробуйте ще раз',
-    ota_in_progress: 'Триває оновлення прошивки',
-    ir_learn_active: 'Триває навчання пульта',
-    network: 'Немає звʼязку з пристроєм',
-    timeout: 'Пристрій не відповів',
-  };
   const PL_OFF = 'Модуль не відповідає \u2014 значення збережено й буде відправлено при зʼєднанні';
   const PL_INCOMPAT = 'Версія модуля несумісна з пристроєм.';
   const plLinkNote = (p) => (!p || p.link === 'online' ? '' : p.link === 'incompatible' ? PL_INCOMPAT : PL_OFF);
   const plInt = (v) => typeof v === 'number' && Number.isInteger(v);
   const plFmtLvl = (v) => (v === null ? 'не задано' : (v < 0 ? '\u2212' + (-v) : String(v)) + ' дБ');
   const plWarn = (v) => plInt(v) && v > PL.warnAboveDb;
-  function plErrText(e) {
-    const t = PL_ERR[e && (e.code || e.reason)];
-    return typeof t === 'string' ? t : 'Помилка';
-  }
+  function plErrText(e) { return reasonText(e, 'Помилка'); }   // P10b: тонка обгортка над єдиною мапою REASONS
   function plNormSettings(d) {
     const l = d && d.lvl;
     if (!l || (d.autostart !== null && typeof d.autostart !== 'boolean') || PL_SLOTS.some(([k]) => l[k] !== null && !plInt(l[k]))) return null;

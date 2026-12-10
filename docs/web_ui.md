@@ -338,6 +338,12 @@ if (await confirmDialog('Перезапустити пристрій?', { okText
 - **Атрибуція.** «Weather data by Open-Meteo.com» із посиланням — у підвалі «Головної» (`p.page-credit.wx-credit` в кінці `<main>`), «Системи» і (як було) в картці «Погода й місто» на «Налаштуваннях».
 - **Тест.** `tools/test_web_header/` (jsdom + фальшиві таймери): `npm.cmd install`, `node run.js`.
 
+### 5.13. Тексти помилок (P10b)
+
+Єдина мапа кодів помилок API — `REASONS` у `webui/js/common.js`. `errorText(e)` дає текст або «Помилка: код»;
+`reasonText(e, fallback)` дає текст з тієї ж мапи або `fallback`, який передає викликач. Локальних словників помилок
+HTTP у сторінках немає (виняток — доменні: `WEATHER_ERRORS_UK`, `wxApiError`, `ERR_CODE_TEXT` у `player.js` для кодів UART-модуля).
+
 ## 6. Шаблон опитування
 
 ```js

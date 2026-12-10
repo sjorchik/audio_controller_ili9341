@@ -1,6 +1,6 @@
 'use strict';
 /* Картка «Плеєр» media-модуля на «Головній» (P4b; web_api.md §18). Підключається ПЕРЕД home.js, після common.js і nav.js.
-   Залежить від common.js: api, el, setText, setAttr, setIcon, toast, ApiError.
+   Залежить від common.js: api, el, setText, setAttr, setIcon, toast, ApiError, reasonText.
    home.js лише повідомляє, коли картка потрібна: MediaPlayerCard.update({ active, locked, pollPaused }); усе інше — тут.
    Опитування GET /api/player — власне (не createPoller), бо потрібні: не більше ОДНОГО запиту в польоті, відкладення 3 → 5 → 10 с
    при помилці, зупинка на прихованій вкладці й на не-Player входах, один позачерговий запит після команди.
@@ -48,17 +48,6 @@
     bt_fail: 'Помилка Bluetooth',
   };
   const ERR_CODE_FALLBACK = 'Помилка модуля';
-  const HTTP_ERR_TEXT = {               // error у відповіді API (web_api.md §1.2, §18.2) -> текст
-    standby: 'Пристрій у режимі очікування',
-    not_player_input: 'Активний інший вхід',
-    link_not_online: 'Модуль плеєра не відповідає',
-    busy: 'Пристрій зайнятий, спробуйте ще раз',
-    ota_in_progress: 'Триває оновлення прошивки',
-    ir_learn_active: 'Триває навчання пульта',
-    wifi_setup: 'Пристрій налаштовує Wi-Fi',
-    network: 'Немає звʼязку з пристроєм',
-    timeout: 'Пристрій не відповів',
-  };
   const HTTP_ERR_FALLBACK = 'Помилка';
   const TXT = {
     loading: 'Завантаження…',
@@ -317,13 +306,7 @@
   });
 
   /* ---------- Команди ---------- */
-  function cmdErrorText(e) {
-    if (e instanceof ApiError) {
-      const k = e.code || e.reason;
-      if (typeof k === 'string' && has(HTTP_ERR_TEXT, k)) return HTTP_ERR_TEXT[k];
-    }
-    return HTTP_ERR_FALLBACK;
-  }
+  function cmdErrorText(e) { return reasonText(e, HTTP_ERR_FALLBACK); }   // P10b: єдина мапа REASONS у common.js
   async function send(path, body) {
     if (S.cmdBusy || !canControl()) return;
     S.cmdBusy = true;

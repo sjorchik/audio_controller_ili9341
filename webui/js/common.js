@@ -126,10 +126,12 @@ const REASONS = {
   busy: 'Пристрій зайнятий. Спробуйте ще раз.',
   restart_pending: 'Пристрій уже перезапускається.',
   // Список файлів плеєра (P8b; web_api.md §20)
-  not_player_input: 'Файли запускаються лише на вході Player.',
+  not_player_input: 'Доступно лише на вході Player.',
   link_not_online: 'Модуль плеєра не відповідає.',
   list_not_ready: 'Список файлів ще завантажується.',
   stale_list: 'Список змінився. Оновіть список.',
+  not_bt_source: 'Спершу виберіть джерело BT на Головній.',
+  bt_busy: 'Телефон уже підключений або BT зайнятий.',
   // Загальні помилки запиту
   invalid_value: 'Недопустиме значення.',
   invalid_json: 'Некоректний запит.',
@@ -210,6 +212,15 @@ function errorText(e) {
     t = t.replace(/\.$/, '') + ' (' + d.min + '…' + d.max + ').';
   }
   return t;
+}
+
+/* Текст за кодом з ЄДИНОЇ мапи REASONS (P10b). Порядок пошуку: code, потім reason; немає — `fallback`
+   (його передає викликач). Приймає й не-ApiError обʼєкти з полями code / reason. */
+function reasonText(e, fallback) {
+  for (const k of [e && e.code, e && e.reason]) {
+    if (typeof k === 'string' && Object.prototype.hasOwnProperty.call(REASONS, k)) return REASONS[k];
+  }
+  return fallback;
 }
 
 /* ---------- Утиліти DOM ---------- */

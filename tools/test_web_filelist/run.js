@@ -196,7 +196,7 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     await loaded(e);
     e.dev.playError = { status: 409, error: 'not_player_input' };
     click(e.q('fl-all').children[0].querySelector('.file-btn'));
-    ok(await until(() => e.doc.body.textContent.includes('Файли запускаються лише на вході Player.')), 'тост з тексту REASONS.not_player_input');
+    ok(await until(() => e.doc.body.textContent.includes('Доступно лише на вході Player.')), 'тост з тексту REASONS.not_player_input');
   });
 
   await scenario('7. Bluetooth: списку немає, запитів немає', async (e) => {
