@@ -362,6 +362,11 @@ void setup() {
 #if FEATURE_AMP_STANDBY
     Serial.printf("[MAIN] Amp standby pin GPIO%d: %s\n", pins::kAmpStby,
                   ampPinOk ? "standby level set" : "init failed");
+#if FEATURE_AMP_MUTE
+    // [P12a] MUTE (GPIO21) опущено в AmpStandby::begin() ще до STBY.
+    Serial.printf("[MAIN] Amp mute pin GPIO%d: %s\n", pins::kAmpMute,
+                  ampPinOk ? "mute level set" : "init failed");
+#endif
 #else
     Serial.println("[MAIN] Amp standby control disabled");
 #endif

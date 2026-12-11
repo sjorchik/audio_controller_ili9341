@@ -6,8 +6,9 @@
 
 #include <stdint.h>
 
-// Serial-лог переходів піна: "[AMP] run" / "[AMP] standby".
-#define AMP_DEBUG 1
+// Serial-лог переходів пінів з міткою часу: "[AMP] t=<мс> stby on|off", "mute on", "unmute" (P12a).
+// У релізі 0 (на час перевірки hwcheck_p12a.md власник ставить 1).
+#define AMP_DEBUG 0
 
 namespace amp_cfg {
 
@@ -32,8 +33,25 @@ constexpr uint32_t kAmpOffDelayMs = 200;
 // Більше за kMuteRetryMs (500), щоб встигли хоча б дві повторні спроби мʼюту.
 constexpr uint32_t kAmpOffMuteWaitMs = 1500;
 
+// --- [P12a] Апаратний MUTE підсилювача (pins::kAmpMute; прапорець FEATURE_AMP_MUTE) ---
+// Рівень на піні MUTE, що означає «підсилювач грає». true: HIGH = грає, LOW = мют (за словами власника).
+constexpr bool kMuteRunLevelHigh = true;
+
+// Пауза після MUTE = 0 (вхід у standby / перезапуск): мют підсилювача має встигнути спрацювати, перш ніж
+// виконуються решта кроків зупинки. Стартове припущення (підсилювач власника не названий) — підібрати на слух.
+constexpr uint32_t kMuteSettleMs = 60;
+
+// Пауза від моменту, коли тракт готовий (ЦАП розмючений XSMT / прохід Active), до MUTE = 1: перехідний процес
+// самого ЦАПа (розмют XSMT) має пройти при ще замкненому мюті підсилювача. Стартове припущення — підібрати на слух.
+constexpr uint32_t kAmpUnmuteDelayMs = 150;
+
+static_assert(kMuteSettleMs + kAmpOffDelayMs <= kAmpOffMuteWaitMs,
+              "kMuteSettleMs + kAmpOffDelayMs must fit into kAmpOffMuteWaitMs");
+static_assert(kMuteSettleMs <= 2000 && kAmpUnmuteDelayMs <= 2000, "mute delays too long");
+
 static_assert(kAmpWakeMs <= 5000, "kAmpWakeMs too long: device would feel unresponsive");
 static_assert(kAmpOffDelayMs <= kAmpOffMuteWaitMs,
               "kAmpOffDelayMs must not exceed kAmpOffMuteWaitMs");
 
 }  // namespace amp_cfg
+

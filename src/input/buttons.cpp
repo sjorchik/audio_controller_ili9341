@@ -28,7 +28,8 @@ struct ButtonDef {
 
 constexpr ButtonDef kButtons[] = {
     {pins::kBtnPower, Action::POWER,     EventSource::BUTTON,  "POWER",     cfg::kBtnLongPressPower,  false, cfg::kPowerRestartHoldMs},
-    {pins::kBtnUp,    Action::UP,        EventSource::BUTTON,  "UP",        cfg::kBtnLongPressUp,     true,  0},
+    // [P12a] Рядок UP прибрано: GPIO21 (колишній pins::kBtnUp) тепер вихід MUTE підсилювача (pins::kAmpMute);
+    // кнопки UP на платі немає. Action::UP лишається в enum (IR / веб), з GPIO більше не генерується.
     {pins::kBtnDown,  Action::DOWN,      EventSource::BUTTON,  "DOWN",      cfg::kBtnLongPressDown,   true,  0},
     {pins::kBtnLeft,  Action::LEFT,      EventSource::BUTTON,  "LEFT",      cfg::kBtnLongPressLeft,   true,  0},
     {pins::kBtnRight, Action::RIGHT,     EventSource::BUTTON,  "RIGHT",     cfg::kBtnLongPressRight,  true,  0},

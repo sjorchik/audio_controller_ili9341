@@ -36,3 +36,13 @@
 // Керування standby підсилювача виходом pins::kAmpStby (1 = працює, 0 = standby).
 // 0 — пін не чіпається, логіка затримок в AppController вимкнена.
 #define FEATURE_AMP_STANDBY 1
+
+// [P12a] Апаратний MUTE підсилювача на pins::kAmpMute (GPIO21): мют ПЕРЕД падінням STBY і зняття ПІСЛЯ прогріву й
+// розмюту ЦАП (проти хлопка при вимкненні / вмиканні). Потребує FEATURE_AMP_STANDBY.
+// 0 — GPIO21 не чіпається, послідовність STBY ТОЧНО як до P12a.
+#define FEATURE_AMP_MUTE 1
+
+#if FEATURE_AMP_MUTE && !FEATURE_AMP_STANDBY
+#error "FEATURE_AMP_MUTE requires FEATURE_AMP_STANDBY"
+#endif
+

@@ -27,3 +27,5 @@ git_cheat_sheet.txt
 _dumps/
 
 node_modules/
+
+*.exe

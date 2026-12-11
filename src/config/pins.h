@@ -31,6 +31,13 @@ constexpr int kXsmt = 45;         // active-low, зовнішній pulldown 10 
 // --- Standby підсилювача (вихід) ---
 constexpr int kAmpStby = 46;      // 1 = працює, 0 = standby; strapping-пін (pulldown 10 кОм до GND)
 
+// --- [P12a] Апаратний MUTE підсилювача (вихід) ---
+// Рівень «підсилювач грає» — amp_cfg::kMuteRunLevelHigh (за словами власника: 1 = грає, 0 = мют).
+// GPIO21 — колишній пін кнопки UP (кнопки на платі фізично немає, з P12a її прибрано з input/buttons.cpp).
+// Потрібен зовнішній резистор 10 кОм GPIO21 -> GND: мют до старту прошивки й під час скидання.
+// Керує лише audio/amp_standby (послідовність — core/amp_sequence). Прапорець: FEATURE_AMP_MUTE.
+constexpr int kAmpMute = 21;
+
 // --- Реле-селектор зовнішніх входів (P48a) ---
 // ОДНЕ DPDT-реле на одному GPIO: вимкнено (LOW) = логічний вхід 1 (Computer), увімкнено (HIGH) = вхід 2 (Aux);
 // [D2a] полярність протилежна старому пристрою; активний рівень — input_selector_cfg::kRelayActiveHigh
@@ -52,7 +59,7 @@ constexpr int kEncBtn = 6;
 
 // --- Кнопки ---
 constexpr int kBtnPower = 7;
-constexpr int kBtnUp    = 21;
+// [P12a] kBtnUp (GPIO21) ПРИБРАНО: пін віддано під pins::kAmpMute; кнопки UP на платі немає.
 constexpr int kBtnDown  = 38;
 constexpr int kBtnLeft  = 39;
 constexpr int kBtnRight = 40;
@@ -71,3 +78,4 @@ constexpr int kUart0Tx = 43;
 constexpr int kUart0Rx = 44;
 
 }  // namespace pins
+

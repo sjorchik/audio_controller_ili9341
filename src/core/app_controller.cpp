@@ -196,6 +196,7 @@
 // вони міняють вхід і тим закривають екран). Лог — префікс [EQS].
 
 #include "core/app_controller.h"
+#include "core/amp_sequence.h"  // [P12a]
 
 #include <Arduino.h>
 #include <esp_system.h>  // [Prompt 39] esp_reset_reason()
@@ -387,11 +388,11 @@ volatile bool s_otaAbortPending = false;  // otaFailed() не взяв мʼют�
 
 #if FEATURE_AMP_STANDBY
 // --- [Prompt 23c] Standby підсилювача ---
-bool s_ampWanted = false;         // true між powerOnTransition() і enterStandby()
-bool s_ampWaking = false;         // пін піднято, іде прогрів kAmpWakeMs
-uint32_t s_ampWakeUntilMs = 0;
-uint32_t s_ampOffAtMs = 0;        // найраніший момент пониження піна
-uint32_t s_ampOffForceAtMs = 0;   // після нього — LOW навіть без підтвердженого мʼюту
+// [P12a] Послідовність STBY + MUTE веде чиста машина core/amp_sequence (тест на ПК); тут лише екземпляр.
+constexpr amp_sequence::Config kAmpSeqCfg = {amp_cfg::kAmpWakeMs,       amp_cfg::kAmpOffDelayMs,
+                                             amp_cfg::kAmpOffMuteWaitMs, amp_cfg::kMuteSettleMs,
+                                             amp_cfg::kAmpUnmuteDelayMs, FEATURE_AMP_MUTE != 0};
+amp_sequence::Machine s_amp(kAmpSeqCfg);
 #endif
 
 // [Prompt 47a] Реалізація нижче (потрібна startStream(), що визначена раніше за desiredMute()).
@@ -880,55 +881,83 @@ void pauseRadio() {
 
 // --- [Prompt 23c] Standby підсилювача -----------------------------------------
 #if FEATURE_AMP_STANDBY
-// Єдиний рушій піна: викликається з tickLocked() (і одразу з ampRequestOn()).
-void ampService(uint32_t now) {
-    if (s_ampWanted) {
-        if (!AmpStandby::isRunning()) {
-            // Вмикаємо лише під ПІДТВЕРДЖЕНИМ мʼютом (s_hwMute = востаннє успішно надіслано).
-            if (s_hwMute) {
-                AmpStandby::set(true);
-                s_ampWaking = true;
-                s_ampWakeUntilMs = now + amp_cfg::kAmpWakeMs;
-                APP_LOG("amp on, warm-up %u ms\n", static_cast<unsigned>(amp_cfg::kAmpWakeMs));
-            }
-        } else if (s_ampWaking && reached(now, s_ampWakeUntilMs)) {
-            s_ampWaking = false;
-            APP_LOG("amp warm-up done\n");
-        }
+// [P12a] Входи автомата: цифровий мют виставлено (s_hwMute); тракт готовий = ЦАП розмючений (XSMT HIGH) —
+// для радіо AudioPlayer::dacUnmuted(), для проходу LineState::Active (XSMT HIGH він ставить сам при Running).
+bool ampTrackReady() {
+    if (s_input == 0) {
+        return AudioPlayer::dacUnmuted();
+    }
+#if LINE_PATH_ENABLE
+    return s_lineState == LineState::Active;
+#else
+    return false;
+#endif
+}
+
+amp_sequence::Inputs ampInputs() {
+    return amp_sequence::Inputs{s_hwMute, ampTrackReady()};
+}
+
+// Виконує події машини на пінах у безпечному порядку: MUTE = 0 -> STBY = 0 -> STBY = 1 -> MUTE = 1.
+void ampApply(uint8_t ev) {
+    if (ev == 0) {
         return;
     }
-    s_ampWaking = false;
-    if (AmpStandby::isRunning() && reached(now, s_ampOffAtMs) &&
-        (s_hwMute || reached(now, s_ampOffForceAtMs))) {
+    if (ev & amp_sequence::kEvMuteLow) {
+        AmpStandby::setMute(false);
+    }
+    if (ev & amp_sequence::kEvStbyOff) {
         AmpStandby::set(false);
-        APP_LOG("amp standby%s\n", s_hwMute ? "" : " (mute not confirmed, forced)");
+        APP_LOG("amp standby%s\n", (ev & amp_sequence::kEvForcedOff) ? " (mute not confirmed, forced)" : "");
+    }
+    if (ev & amp_sequence::kEvStbyOn) {
+        AmpStandby::set(true);
+        APP_LOG("amp on, warm-up %u ms\n", static_cast<unsigned>(amp_cfg::kAmpWakeMs));
+    }
+    if (ev & amp_sequence::kEvWarmDone) {
+        APP_LOG("amp warm-up done\n");
+    }
+    if (ev & amp_sequence::kEvMuteHigh) {
+        AmpStandby::setMute(true);
+        APP_LOG("amp unmute (track ready, %u ms)\n", static_cast<unsigned>(amp_cfg::kAmpUnmuteDelayMs));
     }
 }
 
-// Потрібен ПІСЛЯ startTransition() (мʼют уже надіслано). Повторне вмикання, поки пін ще
-// HIGH, скасовує вимкнення без прогріву.
+// Єдиний рушій піна: викликається з tickLocked().
+void ampService(uint32_t now) {
+    ampApply(s_amp.tick(now, ampInputs()));
+}
+
+// Потрібен ПІСЛЯ startTransition() (мют уже надіслано). Повторне вмикання, поки STBY ще HIGH, скасовує
+// вимкнення без прогріву. MUTE знімається окремо, лише коли тракт готовий (ampService).
 void ampRequestOn() {
-    s_ampWanted = true;
-    ampService(millis());
+    ampApply(s_amp.requestOn(millis(), ampInputs()));
 }
 
-// Потрібен ПІСЛЯ applyHardwareMute() у enterStandby(); пін опуститься в tick().
+// [P12a] Апаратний MUTE = 0 НЕГАЙНО: першим кроком входу в standby / перезапуску, ДО решти кроків зупинки.
+void ampMuteNow() {
+    ampApply(s_amp.muteNow(millis()));
+}
+
+// Потрібен ПІСЛЯ applyHardwareMute() у enterStandby(); STBY опуститься в tick() через залишок kMuteSettleMs +
+// kAmpOffDelayMs. MUTE = 0 тут теж гарантовано (якщо ampMuteNow() не викликали).
 void ampRequestOff() {
-    const uint32_t now = millis();
-    s_ampWanted = false;
-    s_ampWaking = false;
-    s_ampOffAtMs = now + amp_cfg::kAmpOffDelayMs;
-    s_ampOffForceAtMs = now + amp_cfg::kAmpOffMuteWaitMs;
+    ampApply(s_amp.requestOff(millis()));
 }
 
-// Settle може завершитись (розмʼют), лише коли підсилювач не потрібен або прогрітий.
+// [P12a] Безумовний запис MUTE = 0 поруч із AudioPlayer::forceDacMute() перед ESP.restart().
+void ampForceMute() {
+    AmpStandby::forceMute();
+}
+
+// Settle може завершитись (розмют), лише коли підсилювач не потрібен або прогрітий.
 bool ampReady() {
-    return !s_ampWanted || (AmpStandby::isRunning() && !s_ampWaking);
+    return s_amp.ready();
 }
 
-// Чекаємо на перехід піна: задача опитує чергу з активним періодом.
+// Є що чекати: прогрів, відлік зняття MUTE (тракт готовий), падіння STBY — задача опитує чергу з активним періодом.
 bool ampBusy() {
-    return s_ampWanted ? (!AmpStandby::isRunning() || s_ampWaking) : AmpStandby::isRunning();
+    return s_amp.busy();
 }
 #else
 inline void ampService(uint32_t) {}
@@ -936,6 +965,8 @@ inline void ampRequestOn() {}
 inline void ampRequestOff() {}
 inline bool ampReady() { return true; }
 inline bool ampBusy() { return false; }
+inline void ampMuteNow() {}
+inline void ampForceMute() {}
 #endif
 
 // --- Публікація в AppState / Settings --------------------------------------
@@ -1910,6 +1941,7 @@ void playerCycleSource() {
 }
 
 void enterStandby() {
+    ampMuteNow();  // [P12a] апаратний MUTE = 0 негайно, ДО решти кроків входу в standby
     APP_LOG("standby on\n");
     closeEq("standby");  // [Prompt 49a]
     playerPauseOnLeave(s_input, player_logic::kNoInput);  // [P2] standby з Player: pause модулю
@@ -2567,6 +2599,7 @@ void beginRestart(bool external = false) {
         return;
     }
     APP_LOG("restart: quiet restart (%s)\n", external ? "requested by caller" : "POWER held");
+    ampMuteNow();  // [P12a] апаратний MUTE = 0 негайно, ДО решти кроків «тихого» перезапуску
     s_phase = Phase::None;  // Settle скасовано (як у beginOta)
     s_playPending = false;
     s_restartExternal = external;
@@ -2609,12 +2642,14 @@ void restartService(uint32_t now) {
             // [Prompt 48c] Звук замʼючено, пін LOW, пауза витримана: сигналізуємо викликачу й лишаємось тут
             // (restarting() = true), доки він не викличе ESP.restart().
             if (!s_restartReady) {
+                ampForceMute();  // [P12a]
                 AudioPlayer::forceDacMute();  // [Prompt X1] XSMT LOW гарантовано ДО ESP.restart() викликача
                 APP_LOG("restart: hardware muted, waiting for caller\n");
                 s_restartReady = true;
             }
             return;
         }
+        ampForceMute();  // [P12a]
         AudioPlayer::forceDacMute();  // [Prompt X1] XSMT LOW гарантовано ДО ESP.restart()
         APP_LOG("restart: now\n");
         Serial.flush();
