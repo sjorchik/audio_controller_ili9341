@@ -60,7 +60,7 @@ function mockFetch(dev) {
       }
       if (u.pathname === '/api/player/folders') {
         const off = Number(rec.q.offset), lim = Number(rec.q.limit);
-        return respond(200, { id: dev.id, ready: dev.ready, folders: dev.folders.slice(off, off + lim).map((f, k) => ({ i: off + k, n: f.n, from: f.from, count: f.count })),
+        return respond(200, { id: dev.id, ready: dev.ready, folders: dev.folders.slice(off, off + lim).map((f, k) => (f.d === undefined ? { i: off + k, n: f.n, from: f.from, count: f.count } : { i: off + k, n: f.n, from: f.from, count: f.count, d: f.d })),
           offset: off, limit: lim, total: dev.folders.length });
       }
       if (u.pathname === '/api/player/playfile' && method === 'POST') {
@@ -301,6 +301,166 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     ok(e.dev.log.length > 10, 'було достатньо запитів для перевірки (' + e.dev.log.length + ')');
   });
 
+  /* ===== P8f-c: «За папками» як дерево (контракт folders[].d) ===== */
+  const TREE = [
+    { n: '/', d: 0, from: 0, count: 5 },
+    { n: 'Музика', d: 1, from: 5, count: 0 },
+    { n: 'Класика', d: 2, from: 5, count: 2 },
+    { n: 'Бах', d: 3, from: 7, count: 1 },
+    { n: 'Рок', d: 2, from: 8, count: 3 },
+    { n: 'Нова папка', d: 1, from: 11, count: 2 },
+    { n: 'Службові', d: 1, from: 13, count: 2 },
+    { n: 'Нова папка', d: 2, from: 15, count: 120 },
+  ];
+  const treeDev = (over) => Object.assign({ files: makeFiles(135), folders: TREE }, over || {});
+  const grp = (e) => e.q('fl-grp');
+  const fname = (li) => li.firstElementChild.querySelector('.folder-name').textContent;
+  const kidsOf = (ul) => [...ul.children];
+  const folderRows = (ul) => kidsOf(ul).filter((li) => li.classList.contains('folder'));
+  const fileRows = (ul) => kidsOf(ul).filter((li) => li.classList.contains('file'));
+  const byName = (ul, name) => folderRows(ul).find((li) => fname(li) === name);
+  const head = (li) => li.firstElementChild;
+  const subUl = (li) => li.querySelector(':scope > ul');
+  const listReqs = (e) => e.dev.log.filter((r) => r.path === '/api/player/list');
+  async function enterTree(e, rootFiles = 5) {
+    await loaded(e);
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    await until(() => grp(e).classList.contains('tree') && fileRows(grp(e)).length >= rootFiles);
+  }
+
+  await scenario('21. Дерево: корінь без вузла, порядок «спершу підпапки, потім файли», N у піддереві', async (e) => {
+    await enterTree(e);
+    ok(grp(e).getAttribute('role') === 'tree', 'контейнер role="tree"');
+    const top = kidsOf(grp(e));
+    ok(folderRows(grp(e)).map(fname).join('|') === 'Музика|Нова папка|Службові', 'верхній рівень: підпапки кореня (рядка кореня немає)');
+    ok(top.findIndex((li) => li.classList.contains('file')) === 3 && fileRows(grp(e)).length === 5, 'далі — 5 прямих файлів кореня');
+    const nums = folderRows(grp(e)).map((li) => head(li).querySelector('.num').textContent);
+    ok(nums.join(',') === '6,2,122', 'число файлів у ПІДДЕРЕВІ: ' + nums.join(','));
+    ok(folderRows(grp(e)).every((li) => li.getAttribute('role') === 'treeitem' && li.getAttribute('aria-expanded') === 'false'), 'treeitem + aria-expanded=false');
+    ok(![...e.doc.querySelectorAll('#fl-grp .folder-name')].some((n) => /корінь/.test(n.textContent)), 'рядка «/ (корінь)» немає');
+    const r = listReqs(e).filter((x) => Number(x.q.offset) === 0 && Number(x.q.limit) === 5);
+    ok(r.length === 1, 'файли кореня: один запит offset=0 limit=5');
+    ok(e.q('fl-count').textContent === '135 файлів, 7 папок', 'підпис: ' + e.q('fl-count').textContent);
+  }, treeDev());
+
+  await scenario('22. Розгортання завантажує лише файли своєї папки; повторне — без запитів; дві «Нова папка» не зливаються', async (e) => {
+    await enterTree(e);
+    const n0 = e.lists().length;
+    click(head(byName(grp(e), 'Музика')));
+    await sleep(40);
+    ok(e.lists().length === n0, 'Музика (0 прямих): запитів немає');
+    const mus = byName(grp(e), 'Музика');
+    ok(mus.getAttribute('aria-expanded') === 'true' && subUl(mus).getAttribute('role') === 'group', 'aria-expanded=true, група role="group"');
+    ok(folderRows(subUl(mus)).map(fname).join('|') === 'Класика|Рок', 'підпапки Музики');
+    click(head(byName(subUl(mus), 'Класика')));
+    ok(await until(() => fileRows(subUl(byName(subUl(mus), 'Класика'))).length === 2), 'Класика: 2 файли');
+    const q = listReqs(e).pop();
+    ok(Number(q.q.offset) === 5 && Number(q.q.limit) === 2, 'запит offset=from (5), limit ≤ 50: ' + q.q.offset + '/' + q.q.limit);
+    const kl = subUl(byName(subUl(mus), 'Класика'));
+    ok(kidsOf(kl)[0].classList.contains('folder') && kidsOf(kl)[1].classList.contains('file'), 'у Класики спершу підпапка Бах, потім файли');
+    // згорнути/розгорнути Музику — без нових запитів, дані з кешу
+    const n1 = e.lists().length;
+    click(head(mus)); await sleep(20);
+    ok(mus.getAttribute('aria-expanded') === 'false' && subUl(mus).children.length === 0, 'згорнуто: DOM дітей видалено');
+    click(head(mus)); await sleep(40);
+    ok(e.lists().length === n1, 'повторне розгортання: запитів немає');
+    ok(fileRows(subUl(byName(subUl(mus), 'Класика'))).length === 2, 'відкрита вкладена папка відновлена з кешу');
+    const nova = folderRows(grp(e)).filter((li) => fname(li) === 'Нова папка');
+    const sl = byName(grp(e), 'Службові');
+    click(head(sl)); await sleep(30);
+    const nova2 = folderRows(subUl(sl)).filter((li) => fname(li) === 'Нова папка');
+    ok(nova.length === 1 && nova2.length === 1 && nova[0] !== nova2[0], 'дві «Нова папка» у різних гілках — різні вузли');
+    ok(head(nova[0]).querySelector('.num').textContent === '2' && head(nova2[0]).querySelector('.num').textContent === '120', 'лічильники різні: 2 і 120');
+  }, treeDev());
+
+  await scenario('23. «Показати ще 50» усередині папки на 120 файлах', async (e) => {
+    await enterTree(e);
+    click(head(byName(grp(e), 'Службові'))); await sleep(30);
+    const nova = folderRows(subUl(byName(grp(e), 'Службові')))[0];
+    const ul = subUl(nova);
+    click(head(nova));
+    ok(await until(() => fileRows(ul).length === 50), 'перша порція: 50');
+    ok(Number(listReqs(e).pop().q.offset) === 15, 'offset = from (15)');
+    const more = () => nova.querySelector(':scope > div.card-pad');
+    ok(!more().hidden, 'кнопка «Показати ще 50» видима');
+    click(more().querySelector('button'));
+    ok(await until(() => fileRows(ul).length === 100), 'друга порція: 100');
+    ok(Number(listReqs(e).pop().q.offset) === 65, 'offset = 65');
+    click(more().querySelector('button'));
+    ok(await until(() => fileRows(ul).length === 120), 'третя порція: 120 (limit = залишок 20)');
+    ok(Number(listReqs(e).pop().q.limit) === 20, 'limit = 20');
+    ok(more().hidden, 'кнопка зникла');
+  }, treeDev());
+
+  await scenario('24. Поточний трек: початкове розгортання ланцюжка, позначка предків, підсвітка файла', async (e) => {
+    await loaded(e);
+    const nBefore = listReqs(e).length;
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    await until(() => grp(e).classList.contains('tree') && !!byName(grp(e), 'Музика') && subUl(byName(grp(e), 'Музика')) && fileRows(subUl(byName(subUl(byName(grp(e), 'Музика')), 'Класика'))).length >= 0);
+    const mus = byName(grp(e), 'Музика');
+    ok(await until(() => mus.getAttribute('aria-expanded') === 'true'), 'Музика розгорнута');
+    const kl = byName(subUl(mus), 'Класика');
+    ok(kl.getAttribute('aria-expanded') === 'true', 'Класика розгорнута');
+    const bah = byName(subUl(kl), 'Бах');
+    ok(await until(() => bah.getAttribute('aria-expanded') === 'true'), 'Бах (папка з треком) розгорнута');
+    ok(await until(() => fileRows(subUl(bah)).length === 1), 'файли Баха: перші 50 з початку (1)');
+    ok(subUl(bah).querySelector('li.file').getAttribute('aria-current') === 'true', 'рядок поточного треку підсвічено');
+    ok([mus, kl, bah].every((li) => li.classList.contains('has-cur')), 'предки й папка мають has-cur');
+    ok(!byName(grp(e), 'Службові').classList.contains('has-cur') && !byName(subUl(mus), 'Рок').classList.contains('has-cur'), 'сторонні папки без позначки');
+    click(head(mus)); await sleep(20);
+    ok(mus.classList.contains('has-cur') && mus.getAttribute('aria-expanded') === 'false', 'згорнутий предок зберігає позначку');
+    const offs = listReqs(e).slice(nBefore).map((r) => Number(r.q.offset));
+    ok(offs.includes(7) && !offs.includes(5) && !offs.some((o) => o >= 15), 'не завантажено файли інших папок: offset ' + offs.join(','));
+    e.dev.cur = 12; await until(() => byName(grp(e), 'Нова папка') && byName(grp(e), 'Нова папка').classList.contains('has-cur'), 1500);
+    ok(byName(grp(e), 'Нова папка').classList.contains('has-cur') && !mus.classList.contains('has-cur'), 'позначка переходить за новим cur (12 → Нова папка)');
+  }, treeDev({ cur: 7 }), { start: true });
+
+  await scenario('25. Зміна id (409 stale_list) скидає дерево й стан розгортання', async (e) => {
+    await enterTree(e);
+    click(head(byName(grp(e), 'Музика'))); await sleep(30);
+    ok(byName(grp(e), 'Музика').getAttribute('aria-expanded') === 'true', 'Музика розгорнута');
+    e.dev.playOnce = { status: 409, error: 'stale_list', mutate: () => { e.dev.id = 2; } };
+    click(fileRows(grp(e))[0].querySelector('.file-btn'));
+    ok(await until(() => { const m = byName(grp(e), 'Музика'); return !!m && m.getAttribute('aria-expanded') === 'false'; }, 3000), 'після скидання дерево зібрано заново (Музика згорнута)');
+    ok(e.dev.log.filter((r) => r.path === '/api/player/folders').length >= 2, 'папки перечитано');
+  }, treeDev());
+
+  await scenario('26. Запасний плоский режим: хоч один запис без d', async (e) => {
+    await loaded(e);
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    ok(await until(() => grp(e).children.length === 3), 'групи як раніше (A, B, «Без папки»)');
+    ok(!grp(e).classList.contains('tree') && grp(e).getAttribute('role') === null, 'без tree / role');
+    ok(e.q('fl-grp').querySelectorAll('.folder > .rows').length === 3, 'плоска структура');
+  }, { folders: [{ n: 'A', from: 0, count: 40, d: 0 }, { n: 'B', from: 40, count: 50 }] });
+
+  await scenario('27. Стійкість: віртуальний корінь, стрибок глибини, без файлів — відкинуто', async (e) => {
+    await enterTree(e, 0);
+    ok(folderRows(grp(e)).map(fname).join('|') === 'A|C', 'перший d=2 → віртуальний корінь; A і C на верхньому рівні');
+    click(head(byName(grp(e), 'A'))); await sleep(30);
+    ok(folderRows(subUl(byName(grp(e), 'A'))).map(fname).join('|') === 'B', 'стрибок d=5 → дитина найближчого предка (A)');
+    ok(!byName(grp(e), 'Порожня'), 'порожня папка без файлів не показується');
+  }, { files: makeFiles(5), folders: [{ n: 'A', d: 2, from: 0, count: 2 }, { n: 'B', d: 5, from: 2, count: 2 }, { n: 'Порожня', d: 1, from: 4, count: 0 }, { n: 'C', d: 1, from: 4, count: 1 }] });
+
+  await scenario('28. Імена лише як текст; відступ обмежено 6 рівнями; клавіатура', async (e) => {
+    const bad = '<img src=x onerror="window.__x=1">';
+    await loaded(e);
+    click(e.q('fl-mode').querySelector('[data-m="folders"]'));
+    ok(await until(() => !!e.doc.querySelector('#fl-grp .folder-btn')), 'дерево зібрано');
+    await until(() => e.doc.querySelectorAll('#fl-grp li.folder').length === 8 && e.doc.querySelectorAll('#fl-grp li.file').length === 2, 3000);
+    ok(e.doc.querySelectorAll('#fl-grp img').length === 0 && !e.win.__x, 'імена не стають розміткою');
+    ok([...e.doc.querySelectorAll('#fl-grp .folder-name')].some((n) => n.textContent === bad), 'імʼя папки буквально');
+    const lv = [...e.doc.querySelectorAll('#fl-grp li.folder')].map((li) => Number((li.className.match(/t-l(\d+)/) || [])[1]));
+    ok(lv.join(',') === '0,1,2,3,4,5,6,6', 'рівні папок обмежено 6: ' + lv.join(','));
+    const fl = e.doc.querySelector('#fl-grp li.file');
+    ok(/t-l6\b/.test(fl.className) && !/t-l7/.test(fl.className), 'файл на глибині теж ≤ 6');
+    const h = head(e.doc.querySelector('#fl-grp li.folder'));
+    ok(h.tagName === 'BUTTON' && !h.disabled, 'заголовок — справжня кнопка (Enter / Space працюють нативно)');
+    ok(h.getAttribute('aria-expanded') === null && h.parentNode.getAttribute('aria-expanded') === 'true', 'aria-expanded — на treeitem');
+    click(h); await sleep(20);
+    ok(h.parentNode.getAttribute('aria-expanded') === 'false', 'клік перемикає aria-expanded');
+  }, { files: makeFiles(2), cur: 1, folders: [{ n: '/', d: 0, from: 0, count: 0 }, { n: bad0(), d: 1, from: 0, count: 0 }, { n: 'N2', d: 2, from: 0, count: 0 }, { n: 'N3', d: 3, from: 0, count: 0 }, { n: 'N4', d: 4, from: 0, count: 0 }, { n: 'N5', d: 5, from: 0, count: 0 }, { n: 'N6', d: 6, from: 0, count: 0 }, { n: 'N7', d: 7, from: 0, count: 0 }, { n: 'N8', d: 8, from: 0, count: 2 }] });
+  function bad0() { return '<img src=x onerror="window.__x=1">'; }
+
   console.log('18. P8e: значки файлів і папок');
   {
     const bad = '<svg onload=x()> & "q"';
@@ -501,3 +661,4 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
   console.log('\nРезультат: ' + pass + ' ok, ' + fail + ' FAIL');
   process.exit(fail ? 1 : 0);
 })();
+
