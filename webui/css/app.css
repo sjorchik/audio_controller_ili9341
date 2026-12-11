@@ -458,6 +458,13 @@ fieldset.group-bare{border:0;padding:0;margin:0}
 .folder>.rows{border-top:1px solid var(--line)}
 .folder>.card-pad{border-top:1px solid var(--line)}
 .folder .file-btn{padding-left:var(--sp-5)}
+/* --- P8f-c: дерево «За папками» (#fl-grp.tree). Відступ = --lv × 15px; клас .t-lN обмежено N ≤ 6 у filelist.js (CFG.maxIndent). --- */
+.t-l0{--lv:0}.t-l1{--lv:1}.t-l2{--lv:2}.t-l3{--lv:3}.t-l4{--lv:4}.t-l5{--lv:5}.t-l6{--lv:6}
+.tree li>.folder-btn,.tree li>.file-btn{padding-left:calc(var(--sp-4) + var(--lv,0) * 15px)}
+.tree li.folder>.rows{border-top:0}
+.tree .folder-btn .num{flex:none;font-size:var(--fs-s)}
+.tree .folder.has-cur>.folder-btn .folder-name::before{background:var(--accent)}
+.tree .folder.has-cur>.folder-btn .folder-ico{color:var(--accent)}
 .card-pad>.btn[data-more]{width:100%}
 
 /* --- P8e: картка плеєра на Computer / Aux. Тьмяніє вміст, підказка лишається читабельною. --- */
