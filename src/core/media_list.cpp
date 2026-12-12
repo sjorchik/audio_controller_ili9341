@@ -82,12 +82,13 @@ size_t decodeField(const char* f, size_t n, char* out, size_t cap) {
 // MediaListCache
 // =============================================================================================
 MediaListCache::MediaListCache()
-    : trackOff_(nullptr), folders_(nullptr), pool_(nullptr), poolCap_(0), poolUsed_(0), id_(0), moduleTracks_(0),
+    : trackOff_(nullptr), folders_(nullptr), depths_(nullptr), pool_(nullptr), poolCap_(0), poolUsed_(0), id_(0), moduleTracks_(0),
       moduleFolders_(0), nTracks_(0), nFolders_(0), moduleTrunc_(false), localOverflow_(false), ready_(false) {}
 
 bool MediaListCache::attach(void* mem, size_t bytes) {
     trackOff_ = nullptr;
     folders_ = nullptr;
+    depths_ = nullptr;
     pool_ = nullptr;
     poolCap_ = 0;
     clear();
@@ -99,11 +100,12 @@ bool MediaListCache::attach(void* mem, size_t bytes) {
     if (bytes < lost) return false;
     bytes -= lost;
     const size_t tables = static_cast<size_t>(cfg::kMaxTracks) * sizeof(uint16_t) +
-                          static_cast<size_t>(cfg::kMaxFolders) * sizeof(FolderRec);
+                          static_cast<size_t>(cfg::kMaxFolders) * (sizeof(FolderRec) + sizeof(uint8_t));  // [P8f-b] + глибини
     if (bytes < tables + 256) return false;
     uint8_t* base = reinterpret_cast<uint8_t*>(aligned);
     trackOff_ = reinterpret_cast<uint16_t*>(base);
     folders_ = reinterpret_cast<FolderRec*>(base + static_cast<size_t>(cfg::kMaxTracks) * sizeof(uint16_t));
+    depths_ = base + static_cast<size_t>(cfg::kMaxTracks) * sizeof(uint16_t) + static_cast<size_t>(cfg::kMaxFolders) * sizeof(FolderRec);
     pool_ = reinterpret_cast<char*>(base + tables);
     poolCap_ = bytes - tables;
     if (poolCap_ > 65535) poolCap_ = 65535;  // зсуви імен — uint16_t
@@ -150,7 +152,7 @@ bool MediaListCache::addTrack(const char* raw, size_t rawLen) {
     return true;
 }
 
-bool MediaListCache::addFolder(uint16_t first, uint16_t count, const char* raw, size_t rawLen) {
+bool MediaListCache::addFolder(uint16_t first, uint16_t count, uint8_t depth, const char* raw, size_t rawLen) {
     if (pool_ == nullptr || nFolders_ >= cfg::kMaxFolders) return false;
     const size_t take = rawLen < cfg::kFolderNameMax ? rawLen : cfg::kFolderNameMax;
     if (poolUsed_ + take + 1 > poolCap_) return false;
@@ -159,6 +161,7 @@ bool MediaListCache::addFolder(uint16_t first, uint16_t count, const char* raw, 
     r.first = first;
     r.count = count;
     r.nameOff = static_cast<uint16_t>(poolUsed_);
+    depths_[nFolders_] = depth > cfg::kMaxFolderDepth ? cfg::kMaxFolderDepth : depth;
     poolUsed_ += w + 1;
     ++nFolders_;
     return true;
@@ -183,9 +186,16 @@ bool MediaListCache::folder(uint16_t k, uint16_t& first, uint16_t& count, const 
     return true;
 }
 
+uint8_t MediaListCache::folderDepth(uint16_t k) const {
+    if (pool_ == nullptr || k >= nFolders_) return 0;
+    return depths_[k];
+}
+
 uint16_t MediaListCache::folderOfTrack(uint16_t idx) const {
     if (pool_ == nullptr || nFolders_ == 0) return kNoFolder;
     // Папки відсортовані за first (діапазони суцільні й не перекриваються): шукаємо останню з first <= idx.
+    // [P8f-b] Записи з count = 0 (корінь без файлів, проміжні) мають first наступного запису, тож серед рівних first ОСТАННІЙ
+    // запис завжди має count > 0 (хвостових порожніх записів завантажувач не приймає) — пошук лишається вірним.
     uint32_t lo = 0;
     uint32_t hi = nFolders_;
     while (lo < hi) {
@@ -226,6 +236,7 @@ void MediaListLoader::reset() {
     nextTrack_ = 1;
     nextFolder_ = 1;
     expectTrack_ = 1;
+    prevDepth_ = 0;
     localOverflow_ = false;
     memset(&req_, 0, sizeof(req_));
     awaiting_ = false;
@@ -255,6 +266,7 @@ void MediaListLoader::beginLoad(uint32_t startAt) {
     nextTrack_ = 1;
     nextFolder_ = 1;
     expectTrack_ = 1;
+    prevDepth_ = 0;
     awaiting_ = false;
     attempt_ = 0;
     timeoutMarked_ = 0;
@@ -429,6 +441,7 @@ void MediaListLoader::endTracks(uint32_t now) {
     state_ = State::Folders;
     nextFolder_ = 1;
     expectTrack_ = 1;
+    prevDepth_ = 0;
     awaiting_ = false;
     attempt_ = 0;
 }
@@ -500,7 +513,7 @@ void MediaListLoader::onListFrame(const char* body, size_t len, uint32_t now) {
     if (full || nextTrack_ > trackTarget_) endTracks(now);
 }
 
-// FLIST,<id>,<перший>,<n>,<трек1>,<кількість1>,<ім'я1>,<трек2>,…
+// FLIST,<id>,<перший>,<n>,<глибина1>,<трек1>,<кількість1>,<ім'я1>,<глибина2>,…  (контракт v6, розд. 4)
 void MediaListLoader::onFolderFrame(const char* body, size_t len, uint32_t now) {
     Cursor c = {body, body + len};
     const char* f = nullptr;
@@ -536,15 +549,23 @@ void MediaListLoader::onFolderFrame(const char* body, size_t len, uint32_t now) 
         ++stats_.pagesBad;
         return;
     }
-    // Перший прохід: рівно 3·cnt полів; кожна трійка — числа за контрактом, діапазони суцільні (перший трек наступної
-    // папки = кінець попередньої), кожна папка має ≥ 1 трек і не виходить за кількість треків списку.
+    // Перший прохід: рівно 4·cnt полів `глибина,трек,кількість,ім'я`; кожне число — за контрактом (глибина 0..kMaxFolderDepth;
+    // «-1», «16», не число -> bad). Діапазони суцільні (трек запису = кінець попереднього). count = 0 допустимий (корінь без
+    // файлів, проміжна папка), але тоді трек мусить указувати на існуючий наступний трек. Структура дерева (pre-order):
+    // перший запис списку має глибину 0, кожен наступний — 1..(попередня + 1), тож батько (найближчий попередній із d − 1)
+    // завжди існує. Будь-яка вада -> вся сторінка відкинута, кеш не змінюється.
     uint32_t expect = expectTrack_;
+    uint32_t prevD = prevDepth_;
     {
         Cursor c2 = c;
-        uint32_t fields = 0;
         for (uint32_t k = 0; k < cnt; ++k) {
+            uint32_t d = 0;
             uint32_t t = 0;
             uint32_t cc = 0;
+            if (!nextField(c2, f, n) || !parseNum(f, n, cfg::kMaxFolderDepth, d)) {
+                ++stats_.pagesBad;
+                return;
+            }
             if (!nextField(c2, f, n) || !parseNum(f, n, 65535, t)) {
                 ++stats_.pagesBad;
                 return;
@@ -557,23 +578,29 @@ void MediaListLoader::onFolderFrame(const char* body, size_t len, uint32_t now) 
                 ++stats_.pagesBad;
                 return;
             }
-            fields += 3;
-            if (t != expect || cc < 1 || expect + cc - 1 > moduleTracks_) {
+            const bool isRoot = (static_cast<uint32_t>(nextFolder_) + k == 1);
+            const bool depthOk = isRoot ? (d == 0) : (d >= 1 && d <= prevD + 1);
+            const bool rangeOk = (t == expect) && (cc == 0 ? t <= moduleTracks_ : expect + cc - 1 <= moduleTracks_);
+            if (!depthOk || !rangeOk) {
                 ++stats_.pagesBad;
                 return;
             }
             expect += cc;
+            prevD = d;
         }
         if (nextField(c2, f, n)) {  // зайві поля
             ++stats_.pagesBad;
             return;
         }
-        (void)fields;
     }
-    // Другий прохід: застосувати. Папки, що не вміщаються в кеш (його треки обрізано) — пропускаємо / обрізаємо діапазон.
+    // Другий прохід: застосувати. Записи, що не вміщаються в кеш (його треки обрізано) — пропускаємо / обрізаємо діапазон.
+    // Пропущені записи завжди хвіст pre-order, тож кеш лишається коректним префіксом дерева.
     for (uint32_t k = 0; k < cnt; ++k) {
+        uint32_t d = 0;
         uint32_t t = 0;
         uint32_t cc = 0;
+        nextField(c, f, n);
+        parseNum(f, n, cfg::kMaxFolderDepth, d);
         nextField(c, f, n);
         parseNum(f, n, 65535, t);
         nextField(c, f, n);
@@ -581,28 +608,31 @@ void MediaListLoader::onFolderFrame(const char* body, size_t len, uint32_t now) 
         nextField(c, f, n);
         const uint32_t first0 = t - 1;
         const uint32_t have = cache_.trackCount();
-        if (first0 >= have) continue;  // папка цілком поза завантаженими треками
+        if (first0 >= have) continue;  // запис цілком поза завантаженими треками
         if (first0 + cc > have) cc = have - first0;
         const size_t w = decodeField(f, n, rawName_, sizeof(rawName_));
-        if (!cache_.addFolder(static_cast<uint16_t>(first0), static_cast<uint16_t>(cc), rawName_, w)) {
+        if (!cache_.addFolder(static_cast<uint16_t>(first0), static_cast<uint16_t>(cc), static_cast<uint8_t>(d), rawName_, w)) {
             localOverflow_ = true;  // таблиця папок / пул повні
             break;
         }
     }
     nextFolder_ = static_cast<uint16_t>(nextFolder_ + cnt);
     expectTrack_ = expect;
+    prevDepth_ = static_cast<uint8_t>(prevD);
     pageDone(now);
 
     if (nextFolder_ > moduleFolders_) {
-        // Усі папки отримано. Без локального переповнення сума кількостей мусить дорівнювати кількості треків (розд. 5).
+        // Усі записи отримано. Без локального переповнення сума кількостей мусить дорівнювати кількості треків (розд. 5).
         if (!localOverflow_ && expectTrack_ != static_cast<uint32_t>(moduleTracks_) + 1) {
             failLoad(now);
             return;
         }
         finishLoad(now);
     } else if (localOverflow_ && expectTrack_ > cache_.trackCount()) {
-        finishLoad(now);  // решта папок поза завантаженими треками — збирати не потрібно
+        finishLoad(now);  // решта записів поза завантаженими треками — збирати не потрібно
     }
 }
 
 }  // namespace media_list
+
+

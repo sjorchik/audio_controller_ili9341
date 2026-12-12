@@ -187,6 +187,8 @@ size_t buildFolders(char* out, size_t cap, const MediaListCache& c, uint32_t off
         putUint(w, first);
         putRaw(w, ",\"count\":");
         putUint(w, count);
+        putRaw(w, ",\"d\":");  // [P8f-b] глибина (0 = корінь)
+        putUint(w, c.folderDepth(static_cast<uint16_t>(k)));
         putCh(w, '}');
         if (!w.ok || w.n + tail > cap) {
             w.n = mark;
@@ -509,3 +511,4 @@ PlayParse parsePlay(const char* body, size_t len, uint16_t& index, uint16_t& id,
 }
 
 }  // namespace media_list_json
+

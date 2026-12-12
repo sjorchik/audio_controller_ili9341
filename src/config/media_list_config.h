@@ -1,8 +1,8 @@
 #pragma once
 
-// [P8a] Константи клієнта списку файлів media-модуля (UART-контракт v5: LIST / FLIST / LISTID / PLAYFILE) і веб-API
+// [P8a] Константи клієнта списку файлів media-модуля (UART-контракт v6: LIST / FLIST / LISTID / PLAYFILE) і веб-API
 // списку (GET /api/player/list, /api/player/folders, POST /api/player/playfile).
-// Джерело значень — docs/UART_CONTRACT.md репозиторію media_esp32 (proto_ver = 5), розд. 4–6; «розд. N» = розділ контракту.
+// Джерело значень — docs/UART_CONTRACT.md репозиторію media_esp32 (proto_ver = 6), розд. 4–6; «розд. N» = розділ контракту.
 // Файл без залежностей від Arduino (його включає й чистий код для тестів на ПК).
 
 #include <stddef.h>
@@ -11,17 +11,24 @@
 namespace media_list_cfg {
 
 // --- Кеш списку в PSRAM (один блок; виділяє core/media_link.cpp через ps_malloc) ---
-// Розкладка блока (core/media_list.cpp): [uint16 зсув імені] x kMaxTracks | [FolderRec 6 Б] x kMaxFolders | пул імен.
+// Розкладка блока (core/media_list.cpp): [uint16 зсув імені] x kMaxTracks | [FolderRec 6 Б] x kMaxFolders |
+// [uint8 глибина] x kMaxFolders (P8f-b) | пул імен.
 // Контракт (розд. 6): арена списку модуля 16 КБ вміщає ≈ 380 треків при іменах по 40 Б (≈ 710 при 20 Б); далі модуль
 // відсікає список (LISTID.обрізано = 1).
 // [P8a2] Виміряно на USB власника: LISTID,2,1235,9,1 (модуль сам віддав 1235 і позначив обрізання). З kMaxTracks = 1024
 // S3 відсікала ще ≈ 211 треків (localOverflow). Тепер 2048 треків і 256 папок; пул імен = 65535 Б (межа uint16-зсувів):
 // 2 * 2048 + 6 * 256 + 65535 = 71167 Б ≈ 69,5 КБ у PSRAM (було 40 КБ). Внутрішня RAM не змінюється.
+// [P8f-b] Proto 6: запис папки має глибину (1 байт на папку, окремий масив — без вирівнювання FolderRec до 8 Б): +256 Б,
+// 2 * 2048 + 7 * 256 + 65535 = 71423 Б (було 71167). Внутрішня RAM не змінюється. Корінь і проміжні папки (count = 0) теж
+// займають слоти таблиці папок, тож kMaxFolders = 256 тепер лімітує ЗАПИСИ дерева, а не лише папки з файлами.
 // Пул лімітує і за довжиною імен: 65535 Б / 2048 = ≈ 32 Б на трек (імʼя + NUL); для 1235 треків — до ≈ 53 Б.
 constexpr uint16_t kMaxTracks = 2048;
 constexpr uint16_t kMaxFolders = 256;
+// [P8f-b] Глибина в кадрі FLIST (розд. 4): 0 = корінь «/», 1..15; поточний скан модуля дає ≤ 5, глибші затиснуті модулем.
+constexpr uint8_t kMaxFolderDepth = 15;
 constexpr size_t kNamePoolBytes = 65535;
-constexpr size_t kMaxCacheBytes = static_cast<size_t>(kMaxTracks) * 2 + static_cast<size_t>(kMaxFolders) * 6 + kNamePoolBytes;
+constexpr size_t kMaxCacheBytes =
+    static_cast<size_t>(kMaxTracks) * 2 + static_cast<size_t>(kMaxFolders) * (6 + 1) + kNamePoolBytes;
 
 // --- Тексти (розд. 2): ім'я треку ≤ 96 Б (межа UTF-8-символу, до екранування), ім'я папки ≤ 48 Б ---
 constexpr size_t kTrackNameMax = 96;
@@ -60,9 +67,11 @@ constexpr uint8_t kWebMaxNestDepth = 4;
 static_assert(kMaxCount == 32, "contract: LIST/FLIST count 1..32");
 static_assert(kMaxRetries == 2, "contract: up to 2 retries");
 static_assert(kReqTimeoutMs == 500, "contract: request timeout 500 ms");
-static_assert(kMaxCacheBytes <= 65535 + (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 6,
+static_assert(kMaxCacheBytes <= 65535 + (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 7,
               "name pool offsets are uint16_t: the pool must stay <= 65535 bytes");
-static_assert(kMaxCacheBytes > (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 6 + 4096, "cache block: pool too small");
+static_assert(kMaxCacheBytes > (size_t)kMaxTracks * 2 + (size_t)kMaxFolders * 7 + 4096, "cache block: pool too small");
+static_assert(kMaxCacheBytes == 71423, "P8f-b: 2*2048 + 7*256 + 65535");
+static_assert(kMaxFolderDepth == 15, "contract v6: depth 0..15");
 static_assert(kNamePoolBytes <= 65535, "name pool offsets are uint16_t");
 static_assert(kMaxTracks >= 1235, "P8a2: must hold the owner's USB catalog (1235 tracks)");
 static_assert(kTrackNameMax == 96 && kFolderNameMax == 48, "contract: name limits");
@@ -70,3 +79,4 @@ static_assert(kRawNameBytes > kTrackNameMax, "raw buffer must hold the longest a
 static_assert(kWebMaxLimit >= 1 && kWebDefaultLimit <= kWebMaxLimit, "web limits");
 
 }  // namespace media_list_cfg
+

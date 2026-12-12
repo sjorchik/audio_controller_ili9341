@@ -1,4 +1,4 @@
-// core/media_protocol.cpp [P1]: протокол S3 <-> media-модуль (proto_ver 5 з P8a). Чистий код без Arduino.
+// core/media_protocol.cpp [P1]: протокол S3 <-> media-модуль (proto_ver 6 з P8f-b; 5 з P8a). Чистий код без Arduino.
 
 #include "core/media_protocol.h"
 
@@ -603,4 +603,5 @@ size_t encodeCommand(const Command& c, char* out, size_t cap) {
 }
 
 }  // namespace media_proto
+
 

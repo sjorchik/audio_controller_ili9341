@@ -1,6 +1,6 @@
 #pragma once
 
-// [P8a] Клієнт списку файлів media-модуля (UART-контракт v5, розд. 4–6): кеш списку в PSRAM + автомат завантаження.
+// [P8a] Клієнт списку файлів media-модуля (UART-контракт v6, розд. 4–6; глибина папок — P8f-b): кеш списку в PSRAM + автомат завантаження.
 // ЧИСТИЙ код (без Arduino / FreeRTOS): час подається параметром, пам'ять кешу — ззовні (MediaListCache::attach), тож
 // усе тестується на ПК (test/media_list_native). НЕ потокобезпечний: зовнішній код (core/media_link.*) викликає його
 // лише під м'ютексом лінка (так само, як MediaLinkCore).
@@ -52,8 +52,9 @@ public:
     // Додає ім'я треку (сире, UTF-8; санітизується й обрізається до kTrackNameMax по межі символу). false — немає місця
     // (таблиця або пул): тоді кеш не змінюється.
     bool addTrack(const char* raw, size_t rawLen);
-    // Додає папку: first / count — 0-базний перший трек і кількість; ім'я до kFolderNameMax. false — немає місця.
-    bool addFolder(uint16_t first, uint16_t count, const char* raw, size_t rawLen);
+    // Додає запис папки: first / count — 0-базний перший трек і кількість (count = 0 — корінь без файлів або проміжна папка);
+    // depth — глибина 0..kMaxFolderDepth (більші затискаються); ім'я до kFolderNameMax. false — немає місця.
+    bool addFolder(uint16_t first, uint16_t count, uint8_t depth, const char* raw, size_t rawLen);
     // Збір завершено. localOverflow = пам'ять кешу не вмістила все, що віддав модуль.
     void finish(bool localOverflow);
 
@@ -72,12 +73,15 @@ public:
     const char* trackName(uint16_t idx) const;
     // Папка за номером запису k (0-базним). false — поза межами.
     bool folder(uint16_t k, uint16_t& first, uint16_t& count, const char*& name) const;
-    // Номер запису папки, що містить трек idx, або kNoFolder.
+    // [P8f-b] Глибина запису k (0 = корінь); 0 для k поза межами.
+    uint8_t folderDepth(uint16_t k) const;
+    // Номер запису папки, що містить трек idx, або kNoFolder (записи з count = 0 ніколи не повертаються).
     uint16_t folderOfTrack(uint16_t idx) const;
 
 private:
     uint16_t* trackOff_;
     FolderRec* folders_;
+    uint8_t* depths_;  // [P8f-b] глибина запису папки, паралельно folders_
     char* pool_;
     size_t poolCap_;
     size_t poolUsed_;
@@ -183,6 +187,7 @@ private:
     uint16_t nextTrack_;     // 1-базний наступний трек для запиту
     uint16_t nextFolder_;    // 1-базний наступна папка для запиту
     uint32_t expectTrack_;   // перший трек, з якого має починатись наступна папка (контракт: діапазони суцільні)
+    uint8_t prevDepth_;      // [P8f-b] глибина останнього прийнятого запису FLIST (для перевірки структури дерева)
     bool localOverflow_;
 
     Request req_;
@@ -205,3 +210,4 @@ private:
 };
 
 }  // namespace media_list
+

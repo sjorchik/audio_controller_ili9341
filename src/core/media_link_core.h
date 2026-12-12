@@ -6,16 +6,16 @@
 // обгортає виклики м'ютексом.
 //
 // Стани (розд. 3 контракту):
-//   Handshake -- READY(proto_ver == 5) -------------> Online          [P8a: було 4]
-//   Handshake -- READY(proto_ver != 5) -------------> Incompatible
+//   Handshake -- READY(proto_ver == 6) -------------> Online          [P8f-b: було 5; P8a: 4 -> 5]
+//   Handshake -- READY(proto_ver != 6) -------------> Incompatible
 //   Handshake/Online/Incompatible -- тиша 3000 мс --> Offline
 //   Offline -- будь-який валідний кадр -------------> Handshake (одразу HELLO)
 //   Online -- READY без нашого HELLO (модуль перезапустився) --> Handshake
-//   Incompatible -- READY з proto_ver == 5 ---------> Handshake
+//   Incompatible -- READY з proto_ver == 6 ---------> Handshake
 // Старт: begin() -> Handshake, HELLO зараз і далі раз на kHelloRetryMs; якщо за kLinkTimeoutMs не прийшло
 // жодного валідного кадру — Offline (далі лише HB раз на секунду, без HELLO).
 //
-// [P8a] Список файлів (контракт v5): подія LISTID і сторінки LIST / FLIST обробляє media_list::MediaListLoader (кеш у PSRAM,
+// [P8a] Список файлів (контракт v6 з P8f-b; глибина папок у FLIST): подія LISTID і сторінки LIST / FLIST обробляє media_list::MediaListLoader (кеш у PSRAM,
 // пам'ять дає MediaLink::begin через attachListMemory). Запити LIST / FLIST йдуть ПОЗА чергою команд: лише коли черга
 // порожня й у TX-буфері є місце (команди користувача мають пріоритет), по одному в польоті. PLAYFILE — звичайна команда з черги.
 
@@ -190,4 +190,5 @@ private:
     uint32_t lastPlayFileMs_;
     bool playFileEver_;
 };
+
 

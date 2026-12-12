@@ -1,6 +1,6 @@
 #pragma once
 
-// [P1] Протокол S3 <-> media-модуль (WROOM), proto_ver = 5 [P8a; було 4]: розбір кадрів, розбір подій, серіалізація команд.
+// [P1] Протокол S3 <-> media-модуль (WROOM), proto_ver = 6 [P8f-b; було 5 у P8a, 4 у P1]: розбір кадрів, розбір подій, серіалізація команд.
 // [P8a] ДОДАНО: подія LISTID (EventType::ListId), команди LIST / FLIST / PLAYFILE (CmdType::List / FList / PlayFile).
 // Самі кадри LIST / FLIST (сторінки списку) тут НЕ розбираються: вони містять до 3 + 32·3 полів, а Message тримає лише
 // kMaxArgs = 8; їх потоково розбирає core/media_list.* просто з Frame::body.
@@ -186,4 +186,5 @@ size_t encodeFrame(const char* body, size_t bodyLen, char* out, size_t cap);
 size_t encodeCommand(const Command& c, char* out, size_t cap);
 
 }  // namespace media_proto
+
 

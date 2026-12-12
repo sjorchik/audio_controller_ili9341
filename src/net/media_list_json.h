@@ -18,7 +18,8 @@ namespace media_list_json {
 // папку не визначено. Повертає довжину без '\0' або 0, якщо cap замалий навіть для службової частини.
 size_t buildList(char* out, size_t cap, const media_list::MediaListCache& c, uint32_t offset, uint32_t limit);
 
-// GET /api/player/folders: {"id":N,"ready":b,"total":N,"offset":N,"folders":[{"i":N,"n":"..","from":N,"count":N},...]}
+// GET /api/player/folders: {"id":N,"ready":b,"total":N,"offset":N,"folders":[{"i":N,"n":"..","from":N,"count":N,"d":N},...]}
+// [P8f-b] "d" — глибина запису (0 = корінь «/»); записи йдуть у pre-order, count = 0 у кореня без файлів і проміжних папок.
 size_t buildFolders(char* out, size_t cap, const media_list::MediaListCache& c, uint32_t offset, uint32_t limit);
 
 // Дописує ,"cur":N перед завершальним '}' готового JSON-обʼєкта в buf (n — довжина, cap — розмір буфера). Повертає нову
@@ -44,3 +45,4 @@ const char* errorCode(ParseErr e);  // "no_body" | "invalid_json" | "unknown_fie
 PlayParse parsePlay(const char* body, size_t len, uint16_t& index, uint16_t& id, bool& hasId);
 
 }  // namespace media_list_json
+

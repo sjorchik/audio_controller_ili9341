@@ -1,7 +1,7 @@
 #pragma once
 
 // [P1] Налаштування UART-лінка з media-модулем (ESP32-WROOM) — core/media_link*.*, core/media_protocol.*.
-// Джерело значень — docs/UART_CONTRACT.md репозиторію media_esp32 (proto_ver = 5, P8a; було 4); у коментарях
+// Джерело значень — docs/UART_CONTRACT.md репозиторію media_esp32 (proto_ver = 6, P8f-b; було 5 у P8a, 4 до нього); у коментарях
 // «розд. N» = розділ контракту. Файл без залежностей від Arduino (його включає й чистий код для тестів на ПК).
 // Прапорці MEDIA_LINK / MEDIA_LINK_DEBUG / MEDIA_LINK_TEST — у config/features.h.
 
@@ -12,7 +12,7 @@ namespace media_link_cfg {
 
 // --- Фізичний рівень і протокол ---
 constexpr uint32_t kBaud = 921600;       // розд. 1: 8N1, без flow control
-constexpr uint8_t kProtoVer = 5;         // розд. 7: підтримувана версія протоколу [P8a: 4 -> 5; з модулем fw 1.0.0 / proto 4 — Incompatible]
+constexpr uint8_t kProtoVer = 6;         // розд. 7: підтримувана версія протоколу [P8f-b: 5 -> 6; P8a: 4 -> 5; з модулем proto 5 (fw 1.1.x) / proto 4 — Incompatible]
 constexpr size_t kMaxFrameBytes = 255;   // розд. 2: максимум на кадр разом зі службовими ($, *, XX, LF)
 // Службові байти кадру: '$' + '*' + 2 hex + LF = 5.
 constexpr size_t kFrameOverheadBytes = 5;
