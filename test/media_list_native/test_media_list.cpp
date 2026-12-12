@@ -69,7 +69,7 @@ static std::string frameOf(const std::string& body) {
 // «Модуль»: список треків і папок + відповіді через справжній ListCodec.
 struct FakeModule {
     std::vector<std::string> names;
-    struct F { uint16_t first, count; std::string name; };
+    struct F { uint16_t first, count; std::string name; uint8_t depth = 0; };  // [P8f-b] depth: 0 = корінь
     std::vector<F> folders;
     uint16_t id = 7;
     bool trunc = false;
@@ -84,8 +84,9 @@ struct FakeModule {
     };
     struct Folders {
         const FakeModule* m;
-        bool folder(uint16_t k, uint16_t& ft, uint16_t& cnt, char* name, size_t cap) const {
+        bool folder(uint16_t k, uint8_t& depth, uint16_t& ft, uint16_t& cnt, char* name, size_t cap) const {
             if (k < 1 || k > m->folders.size()) return false;
+            depth = m->folders[k - 1].depth;
             ft = m->folders[k - 1].first;
             cnt = m->folders[k - 1].count;
             snprintf(name, cap, "%s", m->folders[k - 1].name.c_str());
@@ -102,7 +103,7 @@ struct FakeModule {
         for (size_t k = 0; k < nFolders; ++k) {
             size_t cnt = (k + 1 == nFolders) ? (n - first + 1) : std::max<size_t>(1, n / nFolders);
             if (first + cnt - 1 > n) cnt = n - first + 1;
-            folders.push_back({(uint16_t)first, (uint16_t)cnt, k == 0 ? "/" : "Папка " + std::to_string(k)});
+            folders.push_back({(uint16_t)first, (uint16_t)cnt, k == 0 ? "/" : "Папка " + std::to_string(k), (uint8_t)(k == 0 ? 0 : 1)});
             first += cnt;
         }
     }
@@ -171,7 +172,7 @@ struct Rig {
     }
     void goOnline() {
         core->tick(now);
-        feedBody("READY,1.1.0,5");
+        feedBody("READY,1.2.0,6");
     }
 };
 
@@ -278,6 +279,7 @@ static void sameAsModule(const MediaListCache& c, const FakeModule& m, bool exac
             CHECK(c.folder((uint16_t)k, f, n, nm));
             CHECK(f == m.folders[k].first - 1);
             CHECK(n == m.folders[k].count);
+            CHECK(c.folderDepth((uint16_t)k) == m.folders[k].depth);
             CHECK_EQ_S(nm, m.folders[k].name);
         }
     }
@@ -381,8 +383,9 @@ static void testProtocol() {
     CHECK_EQ_S(enc(cmdFList(1, 8)), "$FLIST,1,8*4D\n");
     CHECK_EQ_S(enc(cmdPlayFile(57, -1)), "$PLAYFILE,57*2C\n");
     CHECK_EQ_S(enc(cmdPlayFile(57, 3)), "$PLAYFILE,57,3*33\n");
-    CHECK_EQ_S(enc(cmdArg(CmdType::Hello, 5)), "$HELLO,5*5B\n");
-    CHECK(media_link_cfg::kProtoVer == 5);
+    CHECK_EQ_S(enc(cmdArg(CmdType::Hello, 6)), "$HELLO,6*58\n");
+    CHECK_EQ_S(enc(cmdArg(CmdType::Hello, 5)), "$HELLO,5*5B\n");  // v5 — лише як «чужа» версія
+    CHECK(media_link_cfg::kProtoVer == 6);
     CHECK(encodeCommand(cmdList(0, 5), b, sizeof b) == 0);
     CHECK(encodeCommand(cmdList(1, 33), b, sizeof b) == 0);
     CHECK(encodeCommand(cmdList(1, 0), b, sizeof b) == 0);
@@ -415,7 +418,8 @@ static void testProtocol() {
     FrameParser fp;
     Frame fr;
     const char* ex[] = {"$LISTID,3,1235,3,1*3B\n", "$LISTID,0,0,0,0*0F\n", "$LIST,3,1,4,Intro,Song %2C one,Привіт,Track 04*38\n",
-                        "$FLIST,3,1,3,1,12,/,13,40,Rock,53,1183,Привіт*56\n", "$ERR,stale_list,PLAYFILE*75\n"};
+                        "$FLIST,3,1,3,0,1,12,/,1,13,40,Rock,1,53,1183,Привіт*4A\n", "$ERR,stale_list,PLAYFILE*75\n",
+                        "$FLIST,7,1,8,0,1,2,/,1,3,0,Music,2,3,0,Classic,3,3,3,Bach,2,6,4,Rock,2,10,1,New,1,11,0,Other,2,11,2,New*15\n"};
     for (const char* s : ex) {
         bool got = false;
         for (const char* q = s; *q; ++q) if (fp.feed((uint8_t)*q, fr)) got = true;
@@ -450,9 +454,10 @@ static void testContractFrames() {
     bool sawF = false;
     for (auto& l : r.newTx()) if (l == frameOf("FLIST,1,2")) sawF = true;
     CHECK(sawF);
-    r.feedBody("FLIST,3,1,2,1,2,/,3,2,Rock");
+    r.feedBody("FLIST,3,1,2,0,1,2,/,1,3,2,Rock");
     const MediaListCache& c = r.core->listCache();
     CHECK(c.ready() && c.id() == 3 && c.trackCount() == 4 && c.folderCount() == 2 && !c.truncated());
+    CHECK(c.folderDepth(0) == 0 && c.folderDepth(1) == 1 && c.folderDepth(2) == 0);  // k поза межами -> 0
     CHECK_EQ_S(c.trackName(0), "Intro");
     CHECK_EQ_S(c.trackName(1), "Song , one");
     CHECK_EQ_S(c.trackName(2), "Привіт");
@@ -687,7 +692,7 @@ static void testInterrupts() {
         { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("STATE,usb,play,0,0"); CHECK(!r.core->listCache().ready() && r.core->listCache().id() == 0); }
         { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("STATE,sd,scan,0,0"); CHECK(!r.core->listCache().ready()); }
         { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("LISTID,0,0,0,0"); CHECK(!r.core->listCache().ready()); }
-        { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("READY,1.1.0,5"); CHECK(!r.core->listCache().ready()); }  // модуль перезапустився
+        { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("READY,1.2.0,6"); CHECK(!r.core->listCache().ready()); }  // модуль перезапустився
         { Rig r; Sim s(r, mm); ready(r, s); r.now += 4000; r.core->tick(r.now); CHECK(r.core->link() == LinkState::Offline); CHECK(!r.core->listCache().ready()); }
         { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("ERR,no_media,LIST"); CHECK(!r.core->listCache().ready()); }
         { Rig r; Sim s(r, mm); ready(r, s); r.feedBody("STATE,sd,pause,0,0"); CHECK(r.core->listCache().ready()); }  // пауза список не чіпає
@@ -715,7 +720,7 @@ static void testInterrupts() {
         Rig r;
         r.core->tick(r.now);
         r.feed(frameOf("LIST,1,1,1,A"));
-        r.feed(frameOf("FLIST,1,1,1,1,1,A"));
+        r.feed(frameOf("FLIST,1,1,1,0,1,1,A"));
         CHECK(!r.core->listCache().ready());
     }
     {  // без пам'яті кешу клієнт вимкнено
@@ -779,21 +784,23 @@ static void testBadPages() {
     CHECK(r.core->listLoader().state() == MediaListLoader::State::Folders);
     // FLIST: розрив діапазонів / сума / порожня папка / зайві поля -> відкинуто
     uint32_t b2 = bad0();
-    r.feedBody("FLIST,5,1,2,1,4,/,6,4,X");       // пропуск трек 5
-    r.feedBody("FLIST,5,1,2,1,5,/,6,6,X");       // вихід за 10
-    r.feedBody("FLIST,5,1,2,1,0,/,1,10,X");      // порожня папка
-    r.feedBody("FLIST,5,1,2,1,5,/,6,5");         // немає поля імені
-    r.feedBody("FLIST,5,1,1,1,5,/,6,5,X");       // зайві поля
-    r.feedBody("FLIST,5,2,1,1,5,/");             // не з тієї папки
-    CHECK(bad0() >= b2 + 6);
+    r.feedBody("FLIST,5,1,2,0,1,4,/,1,6,4,X");       // пропуск трек 5
+    r.feedBody("FLIST,5,1,2,0,1,5,/,1,6,6,X");       // вихід за 10
+    r.feedBody("FLIST,5,1,2,0,1,0,/,1,2,9,X");       // count = 0, але наступний запис не з того треку (діапазон 1 -> 2)
+    r.feedBody("FLIST,5,1,2,0,1,5,/,1,6,5");         // немає поля імені
+    r.feedBody("FLIST,5,1,1,0,1,5,/,1,6,5,X");       // зайві поля
+    r.feedBody("FLIST,5,2,1,0,1,5,/");               // не з тієї папки
+    r.feedBody("FLIST,5,1,2,1,1,5,/,1,6,5,X");       // v5-кадр / перший запис не з глибиною 0
+    r.feedBody("FLIST,5,1,2,1,5,/,6,5,X");           // старий формат v5 (3 поля на запис)
+    CHECK(bad0() >= b2 + 8);
     CHECK(!r.core->listCache().ready());
-    r.feedBody("FLIST,5,1,2,1,5,/,6,5,X");
+    r.feedBody("FLIST,5,1,2,0,1,5,/,1,6,5,X");
     CHECK(r.core->listCache().ready() && r.core->listCache().folderCount() == 2);
     // Σ ≠ треків на останній сторінці -> збій
     Rig r2;
     start(r2);
     r2.feedBody("LIST,5,1,10,a,b,c,d,e,f,g,h,i,j");
-    r2.feedBody("FLIST,5,1,2,1,4,/,5,4,X");  // сума 8 ≠ 10
+    r2.feedBody("FLIST,5,1,2,0,1,4,/,1,5,4,X");  // сума 8 ≠ 10
     CHECK(r2.core->listLoader().state() == MediaListLoader::State::Failed);
 }
 
@@ -1024,7 +1031,7 @@ static MediaListCache* makeCache(std::vector<uint8_t>& mem, const FakeModule& m,
     c->attach(mem.data(), mem.size());
     c->begin(m.id, (uint16_t)m.names.size(), (uint16_t)m.folders.size(), false);
     for (auto& n : m.names) c->addTrack(n.data(), n.size());
-    for (auto& f : m.folders) c->addFolder(f.first - 1, f.count, f.name.data(), f.name.size());
+    for (auto& f : m.folders) c->addFolder(f.first - 1, f.count, f.depth, f.name.data(), f.name.size());
     if (ready) c->finish(false);
     return c;
 }
@@ -1119,7 +1126,8 @@ static void testJson() {
     n = media_list_json::buildFolders(buf, sizeof buf, *c, 0, 50);
     js.assign(buf, n);
     CHECK(JV::valid(buf, n) && jnum(js, "total") == 3 && countOf(js, "\"from\":") == 3);
-    CHECK(js.find("{\"i\":0,\"n\":\"/\",\"from\":0,\"count\":40}") != std::string::npos);
+    CHECK(js.find("{\"i\":0,\"n\":\"/\",\"from\":0,\"count\":40,\"d\":0}") != std::string::npos);
+    CHECK(countOf(js, "\"d\":") == 3 && js.find("\"d\":1}") != std::string::npos);
     n = media_list_json::buildFolders(buf, sizeof buf, *c, 2, 1);
     js.assign(buf, n);
     CHECK(JV::valid(buf, n) && countOf(js, "\"from\":") == 1 && js.find("\"i\":2,") != std::string::npos);
@@ -1223,18 +1231,272 @@ static void testHandshake() {
     printf("[handshake]\n");
     {
         Rig r;
-        CHECK(r.txAll.find("$HELLO,5*5B\n") != std::string::npos);
+        CHECK(r.txAll.find("$HELLO,6*58\n") != std::string::npos);
+        CHECK(r.txAll.find("$HELLO,5*5B\n") == std::string::npos);
         r.core->tick(r.now);
-        r.feedBody("READY,1.1.0,5");
+        r.feedBody("READY,1.2.0,6");
         CHECK(r.core->link() == LinkState::Online);
+    }
+    for (int badVer : {5, 7, 4}) {  // v5 більше не підтримується; «майбутня» версія — теж несумісна
+        Rig r;
+        r.core->tick(r.now);
+        r.feedBody("READY,1.1.1," + std::to_string(badVer));
+        CHECK(r.core->link() == LinkState::Incompatible);
     }
     {
         Rig r;
         r.core->tick(r.now);
-        r.feedBody("READY,1.0.0,4");
+        r.feedBody("READY,1.1.1,5");  // модуль із v5: Incompatible, список не збираємо
         CHECK(r.core->link() == LinkState::Incompatible);
         r.feedBody("LISTID,3,10,1,0");
         CHECK(!r.core->listCache().ready() && r.core->listLoader().state() == MediaListLoader::State::Idle);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 10b. [P8f-b] Дерево папок (proto 6): глибина, проміжні папки, некоректні записи
+// ---------------------------------------------------------------------------------------------
+static void checkInvariants(const MediaListCache& c);
+
+// Запис дерева для сценаріїв: глибина, кількість ПРЯМИХ треків, ім'я. first обчислюється за порядком (pre-order).
+struct TreeRec {
+    uint8_t depth;
+    uint16_t count;
+    std::string name;
+};
+
+static void setTree(FakeModule& m, const std::vector<TreeRec>& t) {
+    m.folders.clear();
+    uint32_t total = 0;
+    for (auto& r : t) total += r.count;
+    m.names = makeNames(total);
+    uint32_t first = 1;
+    for (auto& r : t) {
+        m.folders.push_back({(uint16_t)first, r.count, r.name, r.depth});
+        first += r.count;
+    }
+}
+
+// Батько запису k (найближчий попередній із глибиною d − 1): -1 = корінь, -2 = батька немає (порушення).
+static int parentOf(const MediaListCache& c, uint16_t k) {
+    const uint8_t d = c.folderDepth(k);
+    if (d == 0) return -1;
+    for (int j = (int)k - 1; j >= 0; --j)
+        if (c.folderDepth((uint16_t)j) == d - 1) return j;
+    return -2;
+}
+
+// LISTID + (після паузи) готовність приймати сторінки; Rig онлайн, sd грає.
+static void startLoad(Rig& r, unsigned id, unsigned tracks, unsigned folders) {
+    r.goOnline();
+    r.feedBody("STATE,sd,play,0,0");
+    r.feedBody("LISTID," + std::to_string(id) + "," + std::to_string(tracks) + "," + std::to_string(folders) + ",0");
+    r.now += 400;
+    r.core->tick(r.now);
+    r.newTx();
+}
+
+static void feedTracks(Rig& r, unsigned id, unsigned n) {
+    for (unsigned first = 1; first <= n;) {
+        const unsigned cnt = std::min(32u, n - first + 1);
+        std::string b = "LIST," + std::to_string(id) + "," + std::to_string(first) + "," + std::to_string(cnt);
+        for (unsigned k = 0; k < cnt; ++k) b += ",T" + std::to_string(first + k);
+        r.feedBody(b);
+        first += cnt;
+    }
+}
+
+static void testFolderTree() {
+    printf("[folder tree / depth]\n");
+    // 1. Вектор з контракту v6 (розд. 8): сума XOR, 8 записів, дві «New» розрізняються батьком
+    {
+        const std::string body =
+            "FLIST,7,1,8,0,1,2,/,1,3,0,Music,2,3,0,Classic,3,3,3,Bach,2,6,4,Rock,2,10,1,New,1,11,0,Other,2,11,2,New";
+        CHECK_EQ_S(frameOf(body),
+                   "$FLIST,7,1,8,0,1,2,/,1,3,0,Music,2,3,0,Classic,3,3,3,Bach,2,6,4,Rock,2,10,1,New,1,11,0,Other,2,11,2,New*15\n");
+        Rig r;
+        startLoad(r, 7, 12, 8);
+        feedTracks(r, 7, 12);
+        CHECK(r.core->listLoader().state() == MediaListLoader::State::Folders);
+        r.feedBody(body);
+        const MediaListCache& c = r.core->listCache();
+        CHECK(c.ready() && !c.truncated() && c.trackCount() == 12 && c.folderCount() == 8);
+        struct E { uint8_t d; uint16_t from, count; const char* n; };
+        const E want[] = {{0, 0, 2, "/"},     {1, 2, 0, "Music"}, {2, 2, 0, "Classic"}, {3, 2, 3, "Bach"},
+                          {2, 5, 4, "Rock"}, {2, 9, 1, "New"},   {1, 10, 0, "Other"},   {2, 10, 2, "New"}};
+        uint32_t sum = 0;
+        for (uint16_t k = 0; k < 8; ++k) {
+            uint16_t f, n;
+            const char* nm;
+            CHECK(c.folder(k, f, n, nm));
+            CHECK(f == want[k].from && n == want[k].count && c.folderDepth(k) == want[k].d);
+            CHECK_EQ_S(nm, want[k].n);
+            sum += n;
+        }
+        CHECK(sum == 12);
+        CHECK(parentOf(c, 3) == 2 && parentOf(c, 2) == 1 && parentOf(c, 1) == 0);  // Bach -> Classic -> Music -> /
+        CHECK(parentOf(c, 4) == 1 && parentOf(c, 5) == 1);                          // Rock, New -> Music
+        CHECK(parentOf(c, 6) == 0 && parentOf(c, 7) == 6);                          // Other -> /, друга New -> Other
+        CHECK(parentOf(c, 0) == -1);
+        // трек -> запис: проміжні (count = 0) ніколи не повертаються
+        const int want_f[12] = {0, 0, 3, 3, 3, 4, 4, 4, 4, 5, 7, 7};
+        for (uint16_t i = 0; i < 12; ++i) CHECK(c.folderOfTrack(i) == want_f[i]);
+        CHECK(r.core->listLoader().stats().pagesBad == 0 && r.core->listLoader().stats().failures == 0);
+        // JSON: поле "d", валідність, точний запис
+        std::vector<uint8_t> dummy;
+        char buf[4096];
+        size_t n = media_list_json::buildFolders(buf, sizeof buf, c, 0, 50);
+        std::string js(buf, n);
+        CHECK(n > 0 && JV::valid(buf, n));
+        CHECK(js.find("{\"i\":3,\"n\":\"Bach\",\"from\":2,\"count\":3,\"d\":3}") != std::string::npos);
+        CHECK(js.find("{\"i\":1,\"n\":\"Music\",\"from\":2,\"count\":0,\"d\":1}") != std::string::npos);
+        CHECK(js.find("{\"i\":7,\"n\":\"New\",\"from\":10,\"count\":2,\"d\":2}") != std::string::npos);
+        n = media_list_json::buildFolders(buf, sizeof buf, c, 6, 50);  // пагінація не змінилась
+        js.assign(buf, n);
+        CHECK(JV::valid(buf, n) && js.find("\"offset\":6") != std::string::npos && js.find("\"i\":6,") != std::string::npos &&
+              js.find("\"i\":5,") == std::string::npos);
+    }
+    // 2. Глибоке дерево (5 рівнів), проміжні папки, однакові імена в різних гілках — повний збір через Sim, кілька сторінок
+    {
+        std::vector<TreeRec> t = {{0, 1, "/"}};
+        for (int i = 0; i < 8; ++i) {
+            t.push_back({1, 0, "Dir " + std::to_string(i)});
+            t.push_back({2, 0, "Sub"});
+            t.push_back({3, 0, "Deep"});
+            t.push_back({4, 0, "Deeper"});
+            t.push_back({5, (uint16_t)(1 + i % 3), "Deepest"});
+            t.push_back({2, 2, "Leaf"});
+        }
+        FakeModule m;
+        setTree(m, t);
+        CHECK(m.folders.size() == 49);
+        Rig r;
+        Sim s(r, m);
+        r.goOnline();
+        r.feedBody("STATE,sd,play,0,0");
+        r.feed(m.listId());
+        s.runUntilReady(8000);
+        const MediaListCache& c = r.core->listCache();
+        CHECK(c.ready() && !c.truncated());
+        sameAsModule(c, m);
+        checkInvariants(c);
+        CHECK(s.violations == 0 && s.folderReqs >= 2);  // не менше двох сторінок FLIST
+        CHECK(r.core->listLoader().stats().pagesBad == 0 && r.core->listLoader().stats().failures == 0);
+        int deepest = 0;
+        for (uint16_t k = 0; k < c.folderCount(); ++k) {
+            CHECK(parentOf(c, k) != -2);
+            if (c.folderDepth(k) == 5) ++deepest;
+        }
+        CHECK(deepest == 8);
+        std::vector<uint8_t> mem;
+        char buf[4096];
+        size_t n = media_list_json::buildFolders(buf, sizeof buf, c, 0, 50);
+        CHECK(n > 0 && JV::valid(buf, n));
+        CHECK(std::string(buf, n).find("\"d\":5}") != std::string::npos);
+    }
+    // 3. Глибина 15 приймається (межа); 16 / -1 / не число / порожня / «+1» / «01x» — сторінка bad
+    {
+        std::vector<TreeRec> t = {{0, 1, "/"}};
+        for (int d = 1; d <= 15; ++d) t.push_back({(uint8_t)d, (uint16_t)(d == 15 ? 1 : 0), "L" + std::to_string(d)});
+        FakeModule m;
+        setTree(m, t);
+        Rig r;
+        Sim s(r, m);
+        r.goOnline();
+        r.feedBody("STATE,sd,play,0,0");
+        r.feed(m.listId());
+        s.runUntilReady(8000);
+        CHECK(r.core->listCache().ready() && r.core->listCache().folderCount() == 16);
+        CHECK(r.core->listCache().folderDepth(15) == 15);
+        sameAsModule(r.core->listCache(), m);
+        checkInvariants(r.core->listCache());
+    }
+    {
+        Rig r;
+        startLoad(r, 5, 4, 2);
+        feedTracks(r, 5, 4);
+        CHECK(r.core->listLoader().state() == MediaListLoader::State::Folders);
+        auto bad0 = [&] { return r.core->listLoader().stats().pagesBad; };
+        const char* badBodies[] = {
+            "FLIST,5,1,2,0,1,2,/,16,3,2,X",   // глибина 16 (> 15)
+            "FLIST,5,1,2,0,1,2,/,-1,3,2,X",   // від'ємна
+            "FLIST,5,1,2,0,1,2,/,x,3,2,X",    // не число
+            "FLIST,5,1,2,0,1,2,/,,3,2,X",     // порожня
+            "FLIST,5,1,2,0,1,2,/,+1,3,2,X",   // з плюсом
+            "FLIST,5,1,2,0,1,2,/,01x,3,2,X",  // сміття
+            "FLIST,5,1,2,0,1,2,/,1,3,2",      // немає імені
+            "FLIST,5,1,2,1,1,2,/,1,3,2,X",    // перший запис списку не з глибиною 0
+            "FLIST,5,1,2,0,1,2,/,0,3,2,X",    // другий запис знову глибини 0 (батька немає)
+            "FLIST,5,1,2,0,1,2,/,2,3,2,X",    // стрибок глибини 0 -> 2 (батька з d = 1 немає)
+            "FLIST,5,1,2,0,1,0,/,1,1,4,X",    // count = 0, і наступний запис знову з треку 1 (Σ не росте) — допустимо?
+        };
+        // останній варіант коректний за форматом: корінь без файлів + папка з 4 треками. Перевіряємо окремо нижче.
+        uint32_t b = bad0();
+        for (size_t i = 0; i + 1 < sizeof(badBodies) / sizeof(badBodies[0]); ++i) r.feedBody(badBodies[i]);
+        CHECK(bad0() == b + 10);
+        CHECK(!r.core->listCache().ready() && r.core->listCache().folderCount() == 0);
+        // «хвостовий» запис із count = 0, що вказує за останній трек (контракт цього не допускає)
+        r.feedBody("FLIST,5,1,2,0,1,4,/,1,5,0,X");
+        CHECK(bad0() == b + 11 && !r.core->listCache().ready());
+        // корінь без файлів + папка з усіма треками — коректно (корінь видається завжди)
+        r.feedBody(badBodies[10]);
+        CHECK(bad0() == b + 11 && r.core->listCache().ready() && r.core->listCache().folderCount() == 2);
+        CHECK(r.core->listCache().folderDepth(0) == 0 && r.core->listCache().folderDepth(1) == 1);
+        uint16_t f, n;
+        const char* nm;
+        CHECK(r.core->listCache().folder(0, f, n, nm) && f == 0 && n == 0 && std::string(nm) == "/");
+        CHECK(r.core->listCache().folder(1, f, n, nm) && f == 0 && n == 4);
+        CHECK(r.core->listCache().folderOfTrack(0) == 1 && r.core->listCache().folderOfTrack(3) == 1);
+    }
+    // 4. Порожній список: ні кеша папок, ні запитів FLIST
+    {
+        Rig r;
+        r.goOnline();
+        r.feedBody("STATE,sd,play,0,0");
+        r.feedBody("LISTID,9,0,0,0");
+        CHECK(r.core->listCache().ready() && r.core->listCache().trackCount() == 0 && r.core->listCache().folderCount() == 0);
+        CHECK(r.core->listCache().folderDepth(0) == 0);
+    }
+    // 5. Переповнення таблиці записів: корінь (count = 0) + 299 папок по 1 треку = 300 записів > kMaxFolders (256)
+    {
+        std::vector<TreeRec> t = {{0, 0, "/"}};
+        for (int i = 0; i < 299; ++i) t.push_back({1, 1, "F" + std::to_string(i)});
+        FakeModule m;
+        setTree(m, t);
+        CHECK(m.folders.size() == 300 && m.names.size() == 299);
+        Rig r;
+        Sim s(r, m);
+        r.goOnline();
+        r.feedBody("STATE,sd,play,0,0");
+        r.feed(m.listId());
+        s.runUntilReady(12000);
+        const MediaListCache& c = r.core->listCache();
+        CHECK(c.ready() && c.localOverflow() && c.truncated());
+        CHECK(c.folderCount() == cfg::kMaxFolders && c.trackCount() == 299);
+        CHECK(c.folderDepth(0) == 0 && c.folderDepth(255) == 1 && c.folderDepth(256) == 0);
+        checkInvariants(c);
+        CHECK(r.core->listLoader().stats().failures == 0);
+    }
+    // 6. Розкладка кешу: блок рівно kMaxCacheBytes, +1 Б глибини на запис, пул не менший за kNamePoolBytes
+    {
+        CHECK(cfg::kMaxCacheBytes == 2u * cfg::kMaxTracks + 7u * cfg::kMaxFolders + cfg::kNamePoolBytes);
+        std::vector<uint8_t> mem(cfg::kMaxCacheBytes, 0xCD);
+        MediaListCache c;
+        CHECK(c.attach(mem.data(), mem.size()));
+        CHECK(c.poolBytes() == cfg::kNamePoolBytes);
+        c.begin(1, 3, 3, false);
+        CHECK(c.addTrack("a", 1) && c.addTrack("b", 1) && c.addTrack("c", 1));
+        CHECK(c.addFolder(0, 1, 0, "/", 1) && c.addFolder(1, 1, 1, "x", 1) && c.addFolder(2, 1, 200, "y", 1));  // 200 затискається до 15
+        c.finish(false);
+        CHECK(c.folderDepth(0) == 0 && c.folderDepth(1) == 1 && c.folderDepth(2) == cfg::kMaxFolderDepth);
+        // глибина не псує сусідні таблиці: імена й діапазони на місці
+        uint16_t f, n;
+        const char* nm;
+        CHECK(c.folder(2, f, n, nm) && f == 2 && n == 1 && std::string(nm) == "y" && std::string(c.trackName(2)) == "c");
+        // менший блок (без місця під таблицю глибин) не приймається
+        std::vector<uint8_t> small(2u * cfg::kMaxTracks + 6u * cfg::kMaxFolders + 100, 0);
+        MediaListCache c2;
+        CHECK(!c2.attach(small.data(), small.size()));
     }
 }
 
@@ -1246,15 +1508,20 @@ static void checkInvariants(const MediaListCache& c) {
     for (uint16_t i = 0; i < c.trackCount(); ++i) CHECK(strlen(c.trackName(i)) <= cfg::kTrackNameMax);
     if (c.ready()) {
         uint32_t next = 0;
+        uint32_t prevD = 0;
         bool anyFolders = c.folderCount() > 0;
         for (uint16_t k = 0; k < c.folderCount(); ++k) {
             uint16_t f, n;
             const char* nm;
             CHECK(c.folder(k, f, n, nm));
-            CHECK(f == next && n >= 1 && strlen(nm) <= cfg::kFolderNameMax);
+            CHECK(f == next && strlen(nm) <= cfg::kFolderNameMax);  // [P8f-b] n = 0 допустимий (проміжні папки)
+            const uint8_t d = c.folderDepth(k);
+            CHECK(d <= cfg::kMaxFolderDepth);
+            CHECK(k == 0 ? d == 0 : (d >= 1 && d <= prevD + 1));  // pre-order: батько існує
+            prevD = d;
             next += n;
         }
-        if (anyFolders) CHECK(next == c.trackCount());
+        if (anyFolders && !c.localOverflow()) CHECK(next == c.trackCount());  // при локальному переповненні записи — префікс
     }
 }
 
@@ -1265,21 +1532,28 @@ static void testFuzz() {
     m.names = makeNames(150);
     m.names[3] = "Привіт, ґ%*$";
     m.makeFolders(5);
-    std::string goodPages[8];
-    goodPages[0] = m.listPage(1, 32);
-    goodPages[1] = m.listPage(40, 32);
-    goodPages[2] = m.folderPage(1, 5);
-    goodPages[3] = m.listId();
+    FakeModule mt;  // [P8f-b] глибоке дерево (проміжні папки, 4 рівні): непарні раунди мутують записи v6
+    setTree(mt, {{0, 2, "/"}, {1, 0, "A"}, {2, 3, "B"}, {3, 1, "C"}, {2, 4, "D"}, {1, 2, "E"}, {2, 0, "F"}, {3, 5, "G"}});
+    mt.id = 9;
+    std::string goodPages[10];
     goodPages[4] = frameOf("ERR,bad_arg,LIST");
     goodPages[5] = frameOf("STATE,sd,play,0,0");
     goodPages[6] = frameOf("ERR,stale_list,PLAYFILE");
     goodPages[7] = frameOf("LISTID,0,0,0,0");
+    int readyHits = 0, deepHits = 0;
     for (int round = 0; round < 40; ++round) {
+        const FakeModule& mod = (round & 1) ? mt : m;
+        goodPages[0] = mod.listPage(1, 32);
+        goodPages[1] = mod.listPage((uint16_t)std::min<size_t>(40, mod.names.size()), 32);
+        goodPages[2] = mod.folderPage(1, 32);
+        goodPages[3] = mod.listId();
+        goodPages[8] = mod.folderPage(2, 32);
+        goodPages[9] = mod.folderPage(1, 3);
         Rig r;
         r.goOnline();
         r.feedBody("STATE,sd,play,0,0");
         for (int it = 0; it < 1500; ++it) {
-            std::string f = goodPages[rand() % 8];
+            std::string f = goodPages[rand() % 10];
             int mode = rand() % 4;
             if (mode == 1 && !f.empty()) {  // випадкова мутація байта (сума зламається — кадр відкинуто)
                 f[rand() % (f.size() - 1)] = (char)(rand() & 0xFF);
@@ -1302,8 +1576,19 @@ static void testFuzz() {
             r.core->tick(r.now);
             r.newTx();
             checkInvariants(r.core->listCache());
+            {
+                const MediaListCache& cc = r.core->listCache();
+                if (cc.ready() && cc.folderCount() > 0) {
+                    ++readyHits;
+                    for (uint16_t k = 0; k < cc.folderCount(); ++k)
+                        if (cc.folderDepth(k) >= 2) { ++deepHits; break; }
+                }
+            }
         }
     }
+    CHECK(readyHits > 100);  // fuzz справді доходить до готового кешу з папками...
+    CHECK(deepHits > 20);    // ...і з вкладеними записами (глибина ≥ 2)
+    printf("  fuzz: ready %d, deep %d\n", readyHits, deepHits);
 }
 
 int main() {
@@ -1319,6 +1604,7 @@ int main() {
     testJson();
     testQueryAndBody();
     testHandshake();
+    testFolderTree();
     testFuzz();
     printf("\n%ld checks, %ld failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;

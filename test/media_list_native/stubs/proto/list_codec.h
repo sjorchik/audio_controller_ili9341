@@ -7,7 +7,9 @@
 #include "proto/frame.h"  // proto::xorSum (для wrapBody)
 #include "util/utf8.h"    // Utf8::copySafe
 
-// M11b. Чиста логіка списку файлів для UART-контракту v5 (LIST / FLIST / PLAYFILE / LISTID).
+// M11b / M12b. Чиста логіка списку файлів для UART-контракту v6 (LIST / FLIST / PLAYFILE / LISTID).
+// [P8f-b] ЗАГЛУШКА-копія для тестів S3: FLIST збирається у форматі v6 (запис = <глибина>,<трек>,<кількість>,<імʼя>) за розд. 4 контракту v6;
+// оригінал — src/proto/list_codec.h репозиторію media_esp32 (M12b). Після синхронізації з оригіналом перевірити збіг форматів.
 // Без Arduino, FreeRTOS і heap: усі буфери передає викликач. Не залежить від Playlist: дані через accessor-и (шаблонні параметри).
 // ЦЕЙ МОДУЛЬ НЕ ПІДКЛЮЧЕНИЙ до router/SourceManager/scanner/link — це робить M11c. proto_ver у коді лишається 4.
 //
@@ -15,9 +17,10 @@
 //   Names::trackName(uint16_t num, char* out, size_t cap) const -> bool
 //       num = номер треку з 1 (як у TRACK). Пише імʼя без ".mp3" (NUL-термінована, можна обрізану до cap-1). false = такого треку немає.
 //       Модуль викликає з cap = kRawNameCap (128): імена довші за 127 Б адаптер обрізає сам; перші 96 Б від цього не страждають.
-//   Folders::folder(uint16_t k, uint16_t& firstTrack, uint16_t& count, char* name, size_t cap) const -> bool
-//       k = номер запису FLIST з 1 (лише папки з ≥1 власним треком: адаптер пропускає предків без треків);
-//       firstTrack = перший трек папки (з 1), count = кількість власних треків, name = остання компонента шляху ("/" для кореня).
+//   Folders::folder(uint16_t k, uint8_t& depth, uint16_t& firstTrack, uint16_t& count, char* name, size_t cap) const -> bool
+//       k = номер запису FLIST з 1 (v6: корінь, проміжні папки з count = 0 і папки з треками; pre-order);
+//       depth = 0 для кореня, firstTrack = перший ПРЯМИЙ трек папки (з 1; для count = 0 — перший трек наступного запису),
+//       count = кількість прямих треків, name = остання компонента шляху ("/" для кореня).
 // Повернення збирачів: Built{n, len}: n = скільки елементів влізло (0 = аргументи недійсні), len = довжина BODY (без '$', '*XX', LF).
 namespace ListCodec {
 
@@ -153,15 +156,18 @@ template <class Folders>
 struct FolderWriter {
   const Folders& src;
   size_t operator()(uint16_t k, char* dst, size_t limit, bool firstItem) {
+    uint8_t depth = 0;
     uint16_t ft = 0, cnt = 0;
     char raw[kRawNameCap];
     raw[0] = 0;
-    if (!src.folder(k, ft, cnt, raw, sizeof raw)) { ft = 0; cnt = 0; raw[0] = 0; }
+    if (!src.folder(k, depth, ft, cnt, raw, sizeof raw)) { depth = 0; ft = 0; cnt = 0; raw[0] = 0; }
     char nm[kFolderNameMax + 1];
     Utf8::copySafe(nm, sizeof nm, raw);
-    size_t pre = 1 + digits(ft) + 1 + digits(cnt) + 1;  // ",<трек>,<кількість>,"
+    size_t pre = 1 + digits(depth) + 1 + digits(ft) + 1 + digits(cnt) + 1;  // ",<глибина>,<трек>,<кількість>,"
     if (limit < pre) return 0;
     size_t p = 0;
+    dst[p++] = ',';
+    p += putUInt(dst + p, depth);
     dst[p++] = ',';
     p += putUInt(dst + p, ft);
     dst[p++] = ',';
@@ -183,7 +189,7 @@ inline Built buildList(char* out, size_t cap, uint16_t id, uint16_t first, uint1
   return detail::pagedCore(out, cap, "LIST", id, first, count, total, w);
 }
 
-// FLIST,<id>,<перший>,<n>,<трек1>,<кількість1>,<імʼя1>,…  Перший 1..folders (записи FLIST), count 1..32.
+// FLIST,<id>,<перший>,<n>,<глибина1>,<трек1>,<кількість1>,<імʼя1>,…  Перший 1..folders (записи FLIST), count 1..32.
 template <class Folders>
 inline Built buildFolderList(char* out, size_t cap, uint16_t id, uint16_t first, uint16_t count, uint16_t folders, const Folders& src) {
   detail::FolderWriter<Folders> w{src};
@@ -224,17 +230,21 @@ inline size_t wrapBody(const char* body, size_t len, char* out, size_t cap) {
   return p;
 }
 
-// Перевірка даних папок (для DBG/assert у M11c): запис k=1 починається з треку 1; кожна наступна папка починається там, де скінчилась
-// попередня (діапазони суцільні й не перекриваються); кожна має ≥1 трек; Σкількостей = треків.
+// Перевірка даних папок (v6): запис k=1 має глибину 0 і починається з треку 1; кожен наступний запис має глибину 1..(попередня + 1) і
+// починається там, де скінчився попередній (діапазони суцільні й не перекриваються); count = 0 допустимий (проміжні); Σкількостей = треків.
 template <class Folders>
 inline bool foldersConsistent(const Folders& src, uint16_t folders, uint16_t tracks) {
   uint32_t next = 1;
+  uint32_t prevD = 0;
   for (uint16_t k = 1; k <= folders; k++) {
+    uint8_t d = 0;
     uint16_t ft = 0, cnt = 0;
     char nm[kRawNameCap];
-    if (!src.folder(k, ft, cnt, nm, sizeof nm)) return false;
-    if (cnt < 1 || ft != next) return false;
+    if (!src.folder(k, d, ft, cnt, nm, sizeof nm)) return false;
+    if (k == 1 ? d != 0 : (d < 1 || d > prevD + 1)) return false;
+    if (ft != next) return false;
     next += cnt;
+    prevD = d;
   }
   return next == (uint32_t)tracks + 1;
 }
