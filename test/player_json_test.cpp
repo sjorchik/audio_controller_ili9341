@@ -144,6 +144,8 @@ PlayerInfo base() {
     p.play = media_proto::PlayState::Play;
     p.shuffle = true;
     p.repeat = 2;
+    p.scopeKnown = true;   // [P4c-a] base(): scope = all
+    p.scopeFolder = false;
     p.sdMounted = true;
     p.usbPresent = false;
     p.bt = media_proto::BtStatus::Disconnected;
@@ -234,7 +236,8 @@ void testBasic() {
     CHECK(S(f, "album") == "s:Album");
     CHECK(S(f, "btName") == "s:");
     CHECK(S(f, "fw") == "s:1.2.3");
-    CHECK(f.v.size() == 21);
+    CHECK(S(f, "scope") == "s:all");  // [P4c-a]
+    CHECK(f.v.size() == 22);          // [P4c-a] було 21 (+ scope)
 }
 
 void testInactive() {
@@ -350,7 +353,7 @@ void testTruncation() {
     CHECK(S(f, "ageMs") == "r:4294967294");
     CHECK(S(f, "errCount") == "r:4294967295");
     CHECK(S(f, "track") == "r:65535");
-    CHECK(f.v.size() == 21);
+    CHECK(f.v.size() == 22);  // [P4c-a] + scope
     CHECK(S(f, "fw").size() >= 2);  // ключ fw на місці: резерв спрацював
     for (const char* k : {"artist", "title", "album", "btName", "errCode", "fw"}) CHECK(utf8Ok(S(f, k)));
 
@@ -576,6 +579,77 @@ void testParseRepeat() {
     CHECK(r == 9);
 }
 
+// [P4c-a] scope у GET: all / folder / null (невідомо, не Player, не Online)
+void testScope() {
+    PlayerInfo p = base();
+    char buf[web_media_cfg::kJsonBufBytes];
+
+    p.scopeKnown = true;
+    p.scopeFolder = false;
+    size_t n = player_json::build(buf, sizeof(buf), p, true, 3500);
+    CHECK(n > 0 && n < sizeof(buf));
+    CHECK(strstr(buf, "\"scope\":\"all\"") != nullptr);
+    CHECK(strstr(buf, "\"scope\":null") == nullptr);
+    // порядок: scope стоїть одразу після repeat
+    CHECK(strstr(buf, "\"repeat\":\"all\",\"scope\":\"all\"") != nullptr);
+
+    p.scopeFolder = true;
+    n = player_json::build(buf, sizeof(buf), p, true, 3500);
+    CHECK(n > 0 && strstr(buf, "\"scope\":\"folder\"") != nullptr);
+    Flat f = built(p, true, 3500);
+    CHECK(f.valid);
+    CHECK(S(f, "scope") == "s:folder");
+
+    // Невідомий: модуль ще не звітував SCOPE -> null, навіть якщо scopeFolder = true (значущий лише при scopeKnown)
+    p.scopeKnown = false;
+    p.scopeFolder = true;
+    n = player_json::build(buf, sizeof(buf), p, true, 3500);
+    CHECK(n > 0 && strstr(buf, "\"scope\":null") != nullptr);
+    CHECK(strstr(buf, "\"scope\":\"") == nullptr);
+    f = built(p, true, 3500);
+    CHECK(f.valid);
+    CHECK(f.v.count("scope") == 1);
+    CHECK(f.v.size() == 22);
+
+    // Немає даних: не активний вхід / не Online -> null, навіть коли scope відомий
+    p.scopeKnown = true;
+    p.scopeFolder = true;
+    n = player_json::build(buf, sizeof(buf), p, false, 3500);
+    CHECK(n > 0 && strstr(buf, "\"scope\":null") != nullptr);
+    const LinkState links[] = {LinkState::Offline, LinkState::Handshake, LinkState::Incompatible};
+    for (int i = 0; i < 3; ++i) {
+        p.link = links[i];
+        n = player_json::build(buf, sizeof(buf), p, true, 3500);
+        CHECK(n > 0 && strstr(buf, "\"scope\":null") != nullptr);
+    }
+}
+
+// [P4c-a] тіло POST /api/player/scope: {"value":"all"|"folder"}
+void testParseScope() {
+    bool folder = false;
+    EXPECT(player_json::parseScope(R("{\"value\":\"folder\"}"), folder), ParseErr::Ok, nullptr);
+    CHECK(folder);
+    EXPECT(player_json::parseScope(R("{\"value\":\"all\"}"), folder), ParseErr::Ok, nullptr);
+    CHECK(!folder);
+    folder = true;
+    EXPECT(player_json::parseScope(R("{\"value\":\"ALL\"}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":\"Folder\"}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":\"none\"}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":\"\"}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":0}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":1}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":true}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":null}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{\"value\":\"all-and-more-than-16-bytes\"}"), folder), ParseErr::InvalidValue, "value");
+    EXPECT(player_json::parseScope(R("{}"), folder), ParseErr::MissingField, "value");
+    EXPECT(player_json::parseScope(R("{\"scope\":\"all\"}"), folder), ParseErr::UnknownField, "unknown");
+    EXPECT(player_json::parseScope(R("{\"value\":\"all\",\"x\":1}"), folder), ParseErr::UnknownField, "unknown");
+    EXPECT(player_json::parseScope(R("{\"value\":\"all\",\"value\":\"folder\"}"), folder), ParseErr::InvalidJson, nullptr);
+    EXPECT(player_json::parseScope(R("{\"value\":\"all\""), folder), ParseErr::InvalidJson, nullptr);
+    EXPECT(player_json::parseScope(R(""), folder), ParseErr::NoBody, nullptr);
+    CHECK(folder);  // жодна відмова не змінила вихідне значення
+}
+
 void testErrorCodes() {
     using player_json::errorCode;
     CHECK(errorCode(ParseErr::Ok) == nullptr);
@@ -603,6 +677,8 @@ int main() {
     testParseSource();
     testParseShuffle();
     testParseRepeat();
+    testScope();
+    testParseScope();
     testErrorCodes();
     printf("player_json_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;

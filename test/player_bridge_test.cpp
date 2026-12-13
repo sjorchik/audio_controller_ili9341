@@ -31,6 +31,7 @@ int main() {
     ms.source = Source::Sd;
     ms.play = PlayState::Play;
     ms.shuffle = true; ms.repeat = 2;
+    ms.scopeKnown = true; ms.scopeFolder = true;  // [P4c-a]
     ms.sdMounted = true; ms.usbPresent = false;
     ms.bt = BtStatus::Disconnected;
     strcpy(ms.btName, "Phone");  // лишилось у дзеркалі
@@ -46,6 +47,7 @@ int main() {
     fillPlayerInfo(p, ms);
     CHECK(p.link == LinkState::Online && p.source == Source::Sd && p.play == PlayState::Play);
     CHECK(p.shuffle && p.repeat == 2 && p.sdMounted && !p.usbPresent);
+    CHECK(p.scopeKnown && p.scopeFolder);             // [P4c-a] scope з дзеркала
     CHECK(p.trackNo == 3 && p.trackTotal == 12 && p.posSec == 61 && p.durSec == 200 && p.timeRxMs == 5000);
     CHECK(strcmp(p.artist, "Океан Ельзи") == 0 && strcmp(p.album, "Album") == 0);
     CHECK(strcmp(p.errCode, "no_media") == 0 && p.errCount == 2 && strcmp(p.fwVersion, "m6c") == 0);
@@ -72,6 +74,19 @@ int main() {
     fillPlayerInfo(p, ms);
     CHECK(strcmp(p.btName, "Phone") == 0);
 
+    // [P4c-a] scope: all / folder / невідомо переходять у PlayerInfo без змін (розрізнення known робить JSON)
+    ms.scopeKnown = true;  ms.scopeFolder = false;
+    fillPlayerInfo(p, ms);
+    CHECK(p.scopeKnown && !p.scopeFolder);
+    ms.scopeKnown = true;  ms.scopeFolder = true;
+    fillPlayerInfo(p, ms);
+    CHECK(p.scopeKnown && p.scopeFolder);
+    ms.scopeKnown = false; ms.scopeFolder = false;
+    fillPlayerInfo(p, ms);
+    CHECK(!p.scopeKnown && !p.scopeFolder);
+    ms.scopeKnown = true;  ms.scopeFolder = true;  // як було до блока
+    fillPlayerInfo(p, ms);
+
     // Підпис: позиція не впливає, трек / назва / ERR — впливають
     PlayerInfo a = p;
     const uint32_t s0 = infoSignature(a);
@@ -90,6 +105,7 @@ int main() {
     memset(&ms, 0, sizeof ms);
     fillPlayerInfo(p, ms);
     CHECK(p.link == LinkState::Offline && p.source == Source::Off && p.title[0] == '\0' && p.trackNo == 0);
+    CHECK(!p.scopeKnown && !p.scopeFolder);           // [P4c-a] нульове дзеркало -> scope невідомий
 
     printf("OK: %d checks, sizeof(PlayerInfo)=%zu, sizeof(MediaState)=%zu\n", g, sizeof(PlayerInfo), sizeof(MediaState));
     return 0;

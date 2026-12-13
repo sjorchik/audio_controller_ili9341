@@ -58,5 +58,7 @@ ParseResult parseSource(const char* body, size_t len, media_proto::Source& out);
 ParseResult parseShuffle(const char* body, size_t len, bool& out);
 // {"value":"off"|"one"|"all"} -> 0 / 1 / 2
 ParseResult parseRepeat(const char* body, size_t len, uint8_t& out);
+// [P4c-a] {"value":"all"|"folder"} -> folderOut = false (SCOPE 0, весь носій) / true (SCOPE 1, лише папка)
+ParseResult parseScope(const char* body, size_t len, bool& folderOut);
 
 }  // namespace player_json

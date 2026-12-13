@@ -17,6 +17,8 @@ struct PlayerInfo {
     media_proto::PlayState play;    // Idle / Scan / Play / Pause / Stop
     bool shuffle;
     uint8_t repeat;                 // 0 = вимк, 1 = трек, 2 = усе
+    bool scopeKnown;                // [P4c-a] SCOPE модуля відомий (прийшов подією / у повному стані)
+    bool scopeFolder;               // true = навігація лише в межах папки, false = весь носій (значущий при scopeKnown)
     bool sdMounted;
     bool usbPresent;
     media_proto::BtStatus bt;       // Disconnected / Connected / Pairing

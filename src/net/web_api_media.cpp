@@ -169,6 +169,20 @@ void handleRepeat(AsyncWebServerRequest* req) {
     runMedia(req, {WebCmdType::MediaRepeat, static_cast<int32_t>(mode), false});
 }
 
+// ---------------------------------------------------------------------------
+// POST /api/player/scope {"value":"all"|"folder"}   (SCOPE 0 = весь носій / 1 = лише папка; P4c-a)
+// ---------------------------------------------------------------------------
+void handleScope(AsyncWebServerRequest* req) {
+    if (!exactUrl(req, "/api/player/scope")) return;
+    WEB_API_LOG("%s %s", req->methodToString(), req->url().c_str());
+    const char* body;
+    size_t len;
+    if (!takeBody(req, body, len)) return;
+    bool folder = false;
+    if (!parseOk(req, player_json::parseScope(body, len, folder))) return;
+    runMedia(req, {WebCmdType::MediaScope, 0, folder});
+}
+
 }  // namespace
 
 void registerMediaPlayerRoutes(AsyncWebServer& server) {
@@ -178,6 +192,7 @@ void registerMediaPlayerRoutes(AsyncWebServer& server) {
     server.on("/api/player/source", HTTP_POST, handleSource, nullptr, web_api::jsonBodyCallback);
     server.on("/api/player/shuffle", HTTP_POST, handleShuffle, nullptr, web_api::jsonBodyCallback);
     server.on("/api/player/repeat", HTTP_POST, handleRepeat, nullptr, web_api::jsonBodyCallback);
+    server.on("/api/player/scope", HTTP_POST, handleScope, nullptr, web_api::jsonBodyCallback);
     server.on("/api/player", HTTP_GET, handlePlayerGet);
 }
 

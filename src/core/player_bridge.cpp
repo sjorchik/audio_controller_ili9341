@@ -10,6 +10,8 @@ void fillPlayerInfo(PlayerInfo& out, const MediaState& in) {
     out.play = in.play;
     out.shuffle = in.shuffle;
     out.repeat = in.repeat;
+    out.scopeKnown = in.scopeKnown;  // [P4c-a]
+    out.scopeFolder = in.scopeFolder;
     out.sdMounted = in.sdMounted;
     out.usbPresent = in.usbPresent;
     out.bt = in.bt;

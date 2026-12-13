@@ -3143,7 +3143,8 @@ WebCmdResult execWebCommandLocked(const WebCommand& c, const char*& why) {
         case WebCmdType::MediaCmd:
         case WebCmdType::MediaSource:
         case WebCmdType::MediaShuffle:
-        case WebCmdType::MediaRepeat: {
+        case WebCmdType::MediaRepeat:
+        case WebCmdType::MediaScope: {
             if (s_mode == Mode::WifiSetup) {
                 why = "wifi_setup";
                 return WebCmdResult::NotAllowed;
@@ -3192,6 +3193,10 @@ WebCmdResult execWebCommandLocked(const WebCommand& c, const char*& why) {
                 case WebCmdType::MediaShuffle:
                     what = c.flag ? "shuffle on" : "shuffle off";
                     queued = MediaLink::setShuffle(c.flag);
+                    break;
+                case WebCmdType::MediaScope:  // [P4c-a] SCOPE,0|1; підтвердження - подія SCOPE модуля (дзеркало)
+                    what = c.flag ? "scope folder" : "scope all";
+                    queued = MediaLink::setScopeFolder(c.flag);
                     break;
                 default:  // MediaRepeat
                     if (c.value < 0 || c.value > 2) {

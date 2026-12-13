@@ -114,6 +114,10 @@ enum class WebCmdType : uint8_t {
     // flag = id задано (інакше біти id ігноруються). Причини відмови (reasonOut): standby, ir_learn_active, wifi_setup,
     // not_player_input, link_not_online, list_not_ready, stale_list (NotAllowed), out_of_range (OutOfRange), busy.
     MediaPlayFile,
+    // [P4c-a] Режим відтворення SCOPE (SCOPE,0|1): flag = true - лише поточна папка, false - весь носій. Причини
+    // відмови (reasonOut), як у MediaShuffle / MediaRepeat: standby, ir_learn_active, ota_in_progress, wifi_setup,
+    // not_player_input, link_not_online (NotAllowed), busy. S3 значення НЕ зберігає (модуль тримає SCOPE у своєму NVS).
+    MediaScope,
 };
 
 struct WebCommand {

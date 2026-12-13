@@ -669,7 +669,7 @@ curl -X POST --data-binary @firmware.bin -H "Content-Type: application/octet-str
 | GET / POST | `/api/inputs` | §12 |
 | POST | `/api/player/{play,pause,stop,toggle,next,prev}`, `/api/player/station` | §4 |
 | GET | `/api/player` | §18 |
-| POST | `/api/player/cmd`, `/api/player/source`, `/api/player/shuffle`, `/api/player/repeat` | §18 |
+| POST | `/api/player/cmd`, `/api/player/source`, `/api/player/shuffle`, `/api/player/repeat`, `/api/player/scope` | §18 |
 | GET / POST | `/api/player/settings` | §19 |
 | POST | `/api/player/bt` | §19 |
 | GET | `/api/player/list`, `/api/player/folders` | §20 |
@@ -1158,7 +1158,7 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 Відповідь має сталу форму (усі ключі є завжди), `Cache-Control: no-store`.
 
 ```json
-{"active": true, "link": "online", "source": "sd", "state": "play", "shuffle": false, "repeat": "off",
+{"active": true, "link": "online", "source": "sd", "state": "play", "shuffle": false, "repeat": "off", "scope": "all",
  "sd": true, "usb": false, "bt": "disconnected", "track": 3, "total": 12, "posMs": 61000, "durMs": 200000,
  "ageMs": 420, "errCount": 0, "btName": "", "artist": "Artist", "title": "Title", "album": "Album",
  "errCode": "", "fw": "1.2.3", "cur": 2}
@@ -1172,6 +1172,7 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 | `state` | string | `idle` / `scan` / `play` / `pause` / `stop` |
 | `shuffle` | bool | випадковий порядок |
 | `repeat` | string | `off` / `one` (повтор треку) / `all` (повтор усього) |
+| `scope` | string \| null | (P4c-a) режим відтворення модуля: `all` — навігація по всьому носію, `folder` — лише в межах папки поточного треку; `null` — невідомо (модуль ще не звітував) або немає даних. Джерело — дзеркало модуля, §18.3 |
 | `sd`, `usb` | bool | носій вставлено й змонтовано |
 | `bt` | string | `disconnected` / `connected` / `pairing` |
 | `track`, `total` | int | номер треку й кількість треків (як їх звітує модуль); 0 — невідомо |
@@ -1187,15 +1188,15 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 Правила:
 
 - **Нулі, коли немає даних.** Усі поля, крім `active` і `link`, значущі лише при `active` = `true` **і** `link` =
-  `"online"`. Інакше: `source` = `none`, `state` = `idle`, булеві `false`, `repeat` = `off`, `bt` = `disconnected`,
+  `"online"`. Інакше: `source` = `none`, `state` = `idle`, булеві `false`, `repeat` = `off`, `scope` = `null`, `bt` = `disconnected`,
   числа 0, рядки `""`. Тобто на радіо чи в standby `link` показує, чи модуль взагалі живий, решта порожня.
 - **Позиція між оновленнями.** Модуль надсилає позицію рідко. Поточну позицію клієнт екстраполює сам:
   `pos = posMs + ageMs` при `state` = `"play"` (інакше `pos = posMs`), обмежуючи зверху `durMs`, якщо він > 0.
 - Числа не перевищують `2^53`, тож безпечні для `Number` у JavaScript.
 
-### 18.2. Керування: `POST /api/player/{cmd,source,shuffle,repeat}`
+### 18.2. Керування: `POST /api/player/{cmd,source,shuffle,repeat,scope}`
 
-Усі чотири — JSON-тіло (рекомендовано `Content-Type: application/json`), **рівно один** ключ, без зайвих полів.
+Усі п’ять — JSON-тіло (рекомендовано `Content-Type: application/json`), **рівно один** ключ, без зайвих полів.
 Відповідь успіху — `200 {"ok": true}`. Це означає лише «команду прийнято в чергу відправки модулю»: модуль команду **не
 підтверджує**, результат видно в наступному `GET /api/player`.
 
@@ -1205,6 +1206,7 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 | `POST /api/player/source` | `{"source":"sd"}` / `"usb"` / `"bt"` | вибрати джерело напряму |
 | `POST /api/player/shuffle` | `{"value":true}` / `{"value":false}` | випадковий порядок |
 | `POST /api/player/repeat` | `{"value":"off"}` / `"one"` / `"all"` | режим повтору |
+| `POST /api/player/scope` | `{"value":"all"}` / `{"value":"folder"}` | (P4c-a) режим відтворення: весь носій / лише папка (SCOPE 0 / 1), §18.3 |
 
 `source` не приймає `"none"` (вимкнути джерело з веб-API не можна). Значення чутливі до регістру. Рядкові значення
 розбираються після декодування JSON-escape (`"ne\u0078t"` = `"next"`).
@@ -1224,6 +1226,8 @@ HTTPS. HTTPS лишено як опцію прошивки (`weather_cfg::kUseHt
 ```
 POST /api/player/cmd      {"cmd":"next"}            -> 200 {"ok":true}
 POST /api/player/repeat   {"value":"all"}           -> 200 {"ok":true}
+POST /api/player/scope    {"value":"folder"}        -> 200 {"ok":true}
+POST /api/player/scope    {"value":"none"}          -> 400 {"ok":false,"error":"invalid_value","field":"value"}
 POST /api/player/source   {"source":"none"}         -> 400 {"ok":false,"error":"invalid_value","field":"source"}
 POST /api/player/shuffle  {"value":1}               -> 400 {"ok":false,"error":"invalid_value","field":"value"}
 POST /api/player/cmd      {"cmd":"next"}  (радіо)   -> 409 {"ok":false,"error":"not_player_input"}
@@ -1232,6 +1236,33 @@ POST /api/player/cmd      {"cmd":"next"}  (без модуля) -> 409 {"ok":fal
 
 Те саме, що роблять кнопки пристрою на вході Player (ті самі виклики до модуля); різниця — веб-запит повертає причину
 відмови, а кнопка лише пише її в лог.
+
+### 18.3. Режим відтворення `scope` (P4c-a)
+
+Модуль має два режими навігації (`SCOPE,0|1`, UART-контракт розд. 4 і 6):
+
+| `scope` | SCOPE | що грає / що лічить |
+|---|---|---|
+| `all` | 0 | весь носій: NEXT / PREV, shuffle, repeat і `track` / `total` рахуються по всьому списку |
+| `folder` | 1 | лише папка поточного треку; `track` / `total` — номер у папці та кількість треків папки |
+
+- **Джерело істини — модуль.** Модуль сам зберігає SCOPE у своєму NVS (за замовчуванням `all`). Прошивка
+  пристрою її **не зберігає** і **не надсилає після `HELLO`** (на відміну від `AUTOSTART` і `LVL`, §19); `scope` у `GET /api/player` —
+  дзеркало повідомлень модуля (подія `SCOPE` при зміні, повний стан після `HELLO` / `GET`). Тому після перезапуску
+  пристрою або модуля режим лишається таким, який мав модуль.
+- **`null`** — режим ще невідомий (модуль не звітував) або даних немає (не Player, standby, `link` не `online`).
+- **Відповідь `200 {"ok":true}`** означає лише «команду прийнято в чергу»: нове значення `scope` і нова пара
+  `track` / `total` з’являться в наступному `GET /api/player` (модуль відповідає подією `SCOPE` лише при зміні значення; на активному sd / usb за нею одразу йде новий `TRACK`).
+  Ця команда не перериває поточний трек; у стані `scan` модуль лише запам’ятовує значення; для
+  джерела `bt` режим зберігається й звітується, але на відтворення не впливає.
+- **Помилки** — ті самі, що у `shuffle` / `repeat` (§18.2): `400` (`no_body`, `invalid_json`, `unknown_field`, `missing_field`,
+  `invalid_value`, `field` = `value`), `413`, `409` (`standby`, `ota_in_progress`, `ir_learn_active`, `wifi_setup`,
+  `not_player_input`, `link_not_online`), `503 busy`. Зміна режиму без зв’язку з модулем не відкладається й не
+  зберігається — відповідь `409 link_not_online`.
+- **`cur` і `scope`.** При `all` індекс `cur` = `track` − 1 (однозначно). При `folder` `track` — номер у папці, тому `cur`
+  визначається лише за ЄДИНИМ збігом (ім’я папки + кількість файлів), інакше `-1`: клієнт не має
+  показувати помилку, але підсвітка поточного файлу в режимі «папка» може зникати (папки з однаковим
+  ім’ям і кількістю файлів).
 
 ## 19. Налаштування media-плеєра і Bluetooth: `/api/player/settings`, `/api/player/bt` (P5a)
 

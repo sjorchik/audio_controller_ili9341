@@ -7,6 +7,7 @@
 //   POST /api/player/source   — {"source":"sd"|"usb"|"bt"}
 //   POST /api/player/shuffle  — {"value":true|false}
 //   POST /api/player/repeat   — {"value":"off"|"one"|"all"}
+//   POST /api/player/scope    — {"value":"all"|"folder"}   (P4c-a: SCOPE 0 = весь носій, 1 = лише папка)
 // ВАЖЛИВО (порядок): радіо-маршрут POST "/api/player/*" (net/web_api_player.cpp) збігається з будь-яким
 // "/api/player/<x>", а перший збіг за методом виграє, тому ці маршрути мають бути зареєстровані РАНІШЕ.
 // Не плутати з радіо-ендпоінтами /api/player/{play,pause,stop,toggle,next,prev,station} (docs/web_api.md §4.6).

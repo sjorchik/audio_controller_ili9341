@@ -221,6 +221,12 @@ size_t build(char* out, size_t cap, const PlayerInfo& p, bool active, uint32_t n
     kvName(w, "state", full ? jsonState(p.play) : "idle");
     kvBool(w, "shuffle", full && p.shuffle);
     kvName(w, "repeat", full ? jsonRepeat(p.repeat) : "off");
+    // [P4c-a] scope: "all" | "folder"; null - невідомо (модуль ще не звітував) або немає даних (не Player / не Online)
+    if (full && p.scopeKnown) {
+        kvName(w, "scope", p.scopeFolder ? "folder" : "all");
+    } else {
+        putRaw(w, ",\"scope\":null");
+    }
     kvBool(w, "sd", full && p.sdMounted);
     kvBool(w, "usb", full && p.usbPresent);
     const bool btConnected = full && p.bt == media_proto::BtStatus::Connected;
@@ -558,6 +564,22 @@ ParseResult parseRepeat(const char* body, size_t len, uint8_t& out) {
         out = 1;
     } else if (strcmp(m.s, "all") == 0) {
         out = web_media_cfg::kRepeatMax;
+    } else {
+        return invalid("value");
+    }
+    return r;
+}
+
+// [P4c-a] {"value":"all"|"folder"}
+ParseResult parseScope(const char* body, size_t len, bool& folderOut) {
+    Member m;
+    const ParseResult r = parseKey(body, len, "value", m);
+    if (r.err != ParseErr::Ok) return r;
+    if (m.kind != Kind::Str || m.sOver) return invalid("value");
+    if (strcmp(m.s, "all") == 0) {
+        folderOut = false;
+    } else if (strcmp(m.s, "folder") == 0) {
+        folderOut = true;
     } else {
         return invalid("value");
     }
