@@ -1,10 +1,14 @@
 'use strict';
-/* P8f-c: ручний mock пристрою для перевірки блоку «Файли» (дерево «За папками») у браузері.
-   Без залежностей. Запуск: node tools/mock_device/server.js [порт=8080]   →  http://localhost:8080/
-   Змінні середовища: FLAT=1 — віддавати /folders БЕЗ поля d (запасний плоский режим, proto 5); DELAY=80 — затримка відповіді, мс. */
+/* P8f-c / P4c-b: ручний mock пристрою для перевірки блоку «Файли» (дерево «За папками», режим ↔ scope) у браузері.
+   Без залежностей. Запуск: node tools/mock_device/server.js [порт=8080] [--scope=all|folder|null] [--fail-scope=<код>]   →  http://localhost:8080/
+   Змінні середовища: FLAT=1 — віддавати /folders БЕЗ поля d (запасний плоский режим, proto 5); DELAY=80 — затримка відповіді, мс.
+   --scope=…       початковий scope у GET /api/player (за замовчуванням folder; null — модуль ще не звітував).
+   --fail-scope=…  POST /api/player/scope завжди відповідає цим кодом (напр. link_not_online → 409, busy → 503, invalid_value → 400). */
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..', '..', 'webui');
-const PORT = Number(process.argv[2]) || 8080;
+const ARGS = process.argv.slice(2);
+const FLAGS = Object.fromEntries(ARGS.filter((a) => a.startsWith('--')).map((a) => { const k = a.indexOf('='); return k < 0 ? [a.slice(2), '1'] : [a.slice(2, k), a.slice(k + 1)]; }));
+const PORT = Number(ARGS.find((a) => /^\d+$/.test(a))) || 8080;
 const FLAT = process.env.FLAT === '1', DELAY = Number(process.env.DELAY || 30);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
@@ -22,6 +26,15 @@ SPEC.forEach(([n, d, c], i) => {
   for (let k = 0; k < c; k++) files.push(n === '<b>XSS</b> & "лапки"' ? `<i>${k}</i>.mp3` : `${n.slice(0, 12)} ${String(k + 1).padStart(3, '0')} — трек з довгою назвою.mp3`);
 });
 let cur = 8, state = 'play', id = 1;
+let scope = FLAGS.scope === 'all' ? 'all' : FLAGS.scope === 'null' ? null : 'folder';   // P4c-b
+const FAIL_SCOPE = FLAGS['fail-scope'] || '';
+const STATUS_OF = { standby: 409, ota_in_progress: 409, ir_learn_active: 409, wifi_setup: 409, not_player_input: 409, link_not_online: 409, busy: 503, body_too_large: 413 };
+/* «N / M»: all — по всьому носію; folder — у папці з поточним файлом (діапазони власних файлів не перетинаються) */
+function counter() {
+  if (scope !== 'folder') return { track: cur + 1, total: files.length };
+  const f = folders.find((x) => cur >= x.from && cur < x.from + x.count);
+  return f ? { track: cur - f.from + 1, total: f.count } : { track: 0, total: 0 };
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -41,8 +54,22 @@ http.createServer(async (req, res) => {
   await sleep(DELAY);
   const off = Number(u.searchParams.get('offset') || 0), lim = Math.min(Number(u.searchParams.get('limit') || 50), 50);
   console.log(req.method, req.url);
-  if (p === '/api/player' && req.method === 'GET') return send(res, 200, { active: true, link: 'online', source: 'sd', state, cur, shuffle: false, repeat: 'off', sd: true, usb: true, bt: 'disconnected', btName: '',
-    track: cur + 1, total: files.length, posMs: 0, durMs: 0, ageMs: 0, errCount: 0, errCode: '', artist: '', title: files[cur] || '' });
+  if (p === '/api/player' && req.method === 'GET') return send(res, 200, { active: true, link: 'online', source: 'sd', state, cur, scope, shuffle: false, repeat: 'off', sd: true, usb: true, bt: 'disconnected', btName: '',
+    track: counter().track, total: counter().total, posMs: 0, durMs: 0, ageMs: 0, errCount: 0, errCode: '', artist: '', title: files[cur] || '' });
+  if (p === '/api/player/scope' && req.method === 'POST') {          // P4c-b: ті самі перевірки й коди, що в прошивці (web_api.md §18.2, §18.3)
+    const bad = (code, field) => send(res, STATUS_OF[code] || 400, field ? { ok: false, error: code, field } : { ok: false, error: code });
+    if (FAIL_SCOPE) return bad(FAIL_SCOPE);
+    if (status.standby) return bad('standby');
+    if (status.input !== 3) return bad('not_player_input');
+    if (!body) return bad('no_body');
+    let b; try { b = JSON.parse(body); } catch (_) { return bad('invalid_json'); }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return bad('invalid_json');
+    if (Object.keys(b).some((k) => k !== 'value')) return bad('unknown_field', 'value');
+    if (!('value' in b)) return bad('missing_field', 'value');
+    if (b.value !== 'all' && b.value !== 'folder') return bad('invalid_value', 'value');
+    scope = b.value;                                                  // зміна scope перераховує «N / M» (counter()); cur — індекс у повному списку, не змінюється
+    return send(res, 200, { ok: true });
+  }
   if (p === '/api/player/list') return send(res, 200, { id, ready: true, truncated: false, total: files.length, offset: off, items: files.slice(off, off + lim).map((n, k) => ({ i: off + k, n })) });
   if (p === '/api/player/folders') return send(res, 200, { id, ready: true, total: folders.length, offset: off, limit: lim,
     folders: folders.slice(off, off + lim).map((f) => (FLAT ? { i: f.i, n: f.n, from: f.from, count: f.count } : f)) });
@@ -57,4 +84,4 @@ http.createServer(async (req, res) => {
   if (p === '/api/inputs') return send(res, 200, { inputs, enabledMask: 15, input: status.input });
   if (p === '/api/stations') return send(res, 200, []);
   send(res, 200, {});
-}).listen(PORT, () => console.log(`mock: http://localhost:${PORT}/  (FLAT=${FLAT ? 1 : 0}, файлів ${files.length}, папок ${folders.length})`));
+}).listen(PORT, () => console.log(`mock: http://localhost:${PORT}/  (FLAT=${FLAT ? 1 : 0}, scope=${scope}, fail-scope=${FAIL_SCOPE || '-'}, файлів ${files.length}, папок ${folders.length})`));

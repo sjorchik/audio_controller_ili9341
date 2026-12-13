@@ -86,7 +86,7 @@
   /* P8c: слухачі стану для блоку «Файли» (js/filelist.js). fn(стан) після КОЖНОЇ прийнятої відповіді GET /api/player;
      fn(null) — опитування зупинене (вихід із Player, standby, OTA, немає звʼязку). Нових запитів і таймерів немає. */
   const listeners = [];
-  const pub = (d) => ({ link: d.link, active: d.active, source: d.source, state: d.state, cur: d.cur });
+  const pub = (d) => ({ link: d.link, active: d.active, source: d.source, state: d.state, cur: d.cur, scope: d.scope });   // P4c-b: scope
   function emit(p) {
     listeners.forEach((fn) => { try { fn(p); } catch (_) { /* помилка слухача не ламає картку */ } });
   }
@@ -102,6 +102,7 @@
       shuffle: d.shuffle === true, repeat: has(REPEAT_NEXT, d.repeat) ? d.repeat : 'off',
       sd: d.sd === true, usb: d.usb === true, bt: s(d.bt), btName: s(d.btName),
       cur: Number.isInteger(d.cur) ? d.cur : -1,
+      scope: d.scope === 'all' || d.scope === 'folder' ? d.scope : null,     // P4c-b: режим відтворення модуля; null = невідомо
       track: n(d.track), total: n(d.total), posMs: n(d.posMs), durMs: n(d.durMs), ageMs: n(d.ageMs),
       errCount: n(d.errCount), errCode: s(d.errCode), artist: s(d.artist), title: s(d.title),
     };

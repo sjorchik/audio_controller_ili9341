@@ -32,6 +32,7 @@ function makeDev(over) {
     ready: true, id: 1, truncated: false, files: makeFiles(120),
     folders: [{ n: 'Альбом A', from: 0, count: 40 }, { n: 'Альбом B', from: 40, count: 50 }],
     log: [], inflight: 0, maxInflight: 0, playError: null, playOnce: null, delayMs: 2,
+    scope: null, scopeError: null, scopeHold: false,   // P4c-b: scope модуля; scopeError — відповідь POST /scope з помилкою; scopeHold — приймати POST, але scope не міняти
   };
   return Object.assign(d, over || {});
 }
@@ -48,7 +49,7 @@ function mockFetch(dev) {
     try {
       await sleep(dev.delayMs);
       if (u.pathname === '/api/player' && method === 'GET') {
-        return respond(200, { active: dev.active, link: dev.link, source: dev.source, state: dev.state, cur: dev.cur,
+        return respond(200, { active: dev.active, link: dev.link, source: dev.source, state: dev.state, cur: dev.cur, scope: dev.scope,
           shuffle: false, repeat: 'off', sd: true, usb: true, bt: 'disconnected', btName: '', track: 1, total: dev.files.length,
           posMs: 0, durMs: 0, ageMs: 0, errCount: 0, errCode: '', artist: '', title: '' });
       }
@@ -62,6 +63,12 @@ function mockFetch(dev) {
         const off = Number(rec.q.offset), lim = Number(rec.q.limit);
         return respond(200, { id: dev.id, ready: dev.ready, folders: dev.folders.slice(off, off + lim).map((f, k) => (f.d === undefined ? { i: off + k, n: f.n, from: f.from, count: f.count } : { i: off + k, n: f.n, from: f.from, count: f.count, d: f.d })),
           offset: off, limit: lim, total: dev.folders.length });
+      }
+      if (u.pathname === '/api/player/scope' && method === 'POST') {
+        if (dev.scopeError) return respond(dev.scopeError.status, { ok: false, error: dev.scopeError.error });
+        if (!rec.body || (rec.body.value !== 'all' && rec.body.value !== 'folder')) return respond(400, { ok: false, error: 'invalid_value' });
+        if (!dev.scopeHold) dev.scope = rec.body.value;
+        return respond(200, { ok: true });
       }
       if (u.pathname === '/api/player/playfile' && method === 'POST') {
         if (dev.playOnce) { const e = dev.playOnce; dev.playOnce = null; if (e.mutate) e.mutate(); return respond(e.status, { ok: false, error: e.error }); }
@@ -629,6 +636,154 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
     ok(await until(() => visible(cols[0]) === 'grp-player,grp-input,grp-volume' && visible(cols[1]) === 'grp-stations'), 'знову WiFi Radio: ті самі картки, що й до змін');
     e.stop(); await sleep(60); e.close();
   }
+  /* ---------- P4c-b: режим списку ↔ scope плеєра ---------- */
+  const modeBtn = (e, m) => e.q('fl-mode').querySelector('[data-m="' + m + '"]');
+  const checked = (e) => [...e.q('fl-mode').children].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.dataset.m).join(',');
+  const scopePosts = (e) => e.dev.log.filter((r) => r.path === '/api/player/scope' && r.method === 'POST');
+  const toastHas = (e, t) => e.doc.body.textContent.includes(t);
+
+  await scenario('29. Початковий режим за scope пристрою: folder → «За папками»', async (e) => {
+    ok(await until(() => checked(e) === 'folders'), 'scope=folder → вибрано «За папками»: ' + checked(e));
+    ok(await until(() => !e.q('fl-grp').hidden && e.q('fl-all').hidden), 'показано групи, «Усі файли» сховано');
+    await sleep(60);
+    ok(scopePosts(e).length === 0, 'жодного POST без кліку');
+  }, { scope: 'folder' });
+
+  await scenario('30. Початковий режим: scope = all → «Усі файли»', async (e) => {
+    ok(await loaded(e), 'перша сторінка завантажена');
+    ok(checked(e) === 'all' && !e.q('fl-all').hidden && e.q('fl-grp').hidden, 'вибрано «Усі файли»');
+    await sleep(60);
+    ok(scopePosts(e).length === 0, 'жодного POST без кліку');
+  }, { scope: 'all' });
+
+  await scenario('31. scope = null: «Усі файли» без запиту; щойно scope відомий — режим узгоджується', async (e) => {
+    ok(await loaded(e), 'перша сторінка завантажена');
+    ok(checked(e) === 'all', 'null → «Усі файли»');
+    await sleep(80);
+    ok(scopePosts(e).length === 0, 'POST не надсилався');
+    e.dev.scope = 'folder';
+    ok(await until(() => checked(e) === 'folders'), 'після першого відомого scope=folder режим → «За папками»');
+    ok(scopePosts(e).length === 0, 'узгодження без POST');
+  }, { scope: null });
+
+  await scenario('32. Клік «Усі файли» → POST {value:"all"}; клік «За папками» → POST {value:"folder"}', async (e) => {
+    ok(await until(() => checked(e) === 'folders'), 'старт: «За папками»');
+    click(modeBtn(e, 'all'));
+    ok(checked(e) === 'all', 'оптимістично: вигляд перемкнуто одразу, до відповіді');
+    ok(await until(() => scopePosts(e).length === 1), 'POST надіслано');
+    ok(JSON.stringify(scopePosts(e)[0].body) === '{"value":"all"}', 'тіло рівно {"value":"all"}: ' + JSON.stringify(scopePosts(e)[0].body));
+    ok(await until(() => e.dev.scope === 'all'), 'мок пристрою прийняв scope=all');
+    await sleep(120);
+    ok(checked(e) === 'all' && !e.q('fl-all').hidden, 'режим «Усі файли» лишається після наступних GET');
+    click(modeBtn(e, 'folders'));
+    ok(await until(() => scopePosts(e).length === 2), 'другий POST надіслано');
+    ok(JSON.stringify(scopePosts(e)[1].body) === '{"value":"folder"}', 'тіло рівно {"value":"folder"}');
+    ok(await until(() => e.dev.scope === 'folder' && checked(e) === 'folders'), 'scope=folder, режим «За папками»');
+    ok(Object.keys(scopePosts(e)[0].body).length === 1 && Object.keys(scopePosts(e)[1].body).length === 1, 'у тілі лише поле value');
+  }, { scope: 'folder' });
+
+  await scenario('33. Клік по вже вибраному режиму — без POST', async (e) => {
+    await loaded(e);
+    click(modeBtn(e, 'all')); click(modeBtn(e, 'all'));
+    await sleep(80);
+    ok(scopePosts(e).length === 0, 'POST немає');
+    ok(checked(e) === 'all', 'режим не змінився');
+  }, { scope: 'all' });
+
+  await scenario('34. Помилка POST: режим повертається за scope пристрою, тост із REASONS', async (e) => {
+    ok(await until(() => checked(e) === 'folders'), 'старт: «За папками»');
+    e.dev.scopeError = { status: 409, error: 'link_not_online' };
+    click(modeBtn(e, 'all'));
+    ok(checked(e) === 'all', 'оптимістично: «Усі файли»');
+    ok(await until(() => checked(e) === 'folders'), 'після помилки режим повернуто до «За папками» (scope пристрою)');
+    ok(await until(() => toastHas(e, 'Модуль плеєра не відповідає.')), 'тост із REASONS.link_not_online');
+    ok(scopePosts(e).length === 1, 'рівно один POST');
+    for (const [code, status, text] of [['ir_learn_active', 409, 'Іде навчання пульта.'], ['wifi_setup', 409, 'Пристрій налаштовує Wi-Fi.'], ['ota_in_progress', 409, 'Іде оновлення прошивки.'], ['busy', 503, 'Пристрій зайнятий.'], ['invalid_value', 400, 'Недопустиме значення.']]) {
+      e.dev.scopeError = { status, error: code };
+      await sleep(30);
+      click(modeBtn(e, 'all'));
+      ok(await until(() => checked(e) === 'folders' && toastHas(e, text)), code + ' (' + status + '): режим повернуто, тост «' + text + '»');
+    }
+  }, { scope: 'folder' });
+
+  await scenario('35. Помилка POST при невідомому scope: режим повертається до попереднього', async (e) => {
+    await loaded(e);
+    e.dev.scopeError = { status: 409, error: 'standby' };
+    click(modeBtn(e, 'folders'));
+    ok(checked(e) === 'folders', 'оптимістично: «За папками»');
+    ok(await until(() => checked(e) === 'all' && toastHas(e, 'Пристрій у режимі очікування.')), 'повернуто до «Усі файли», тост REASONS.standby');
+  }, { scope: null });
+
+  await scenario('36. Повторні кліки, поки POST у польоті, ігноруються (один POST)', async (e) => {
+    await until(() => checked(e) === 'folders');
+    e.dev.delayMs = 60;
+    await sleep(100);
+    click(modeBtn(e, 'all')); click(modeBtn(e, 'folders')); click(modeBtn(e, 'all')); click(modeBtn(e, 'folders'));
+    ok(checked(e) === 'all', 'після першого кліку режим «Усі файли»; наступні кліки проігноровано');
+    await until(() => scopePosts(e).length >= 1);
+    await sleep(250);
+    ok(scopePosts(e).length === 1, 'надіслано рівно один POST (' + scopePosts(e).length + ')');
+    ok(JSON.stringify(scopePosts(e)[0].body) === '{"value":"all"}', 'це POST {"value":"all"}');
+    ok(checked(e) === 'all' && e.dev.scope === 'all', 'підсумок: режим і scope пристрою = all');
+    e.dev.delayMs = 2;
+  }, { scope: 'folder' });
+
+  await scenario('37. Слідкування: пристрій змінив scope (інша вкладка) — режим перемикається без POST', async (e) => {
+    await until(() => checked(e) === 'folders');
+    e.dev.scope = 'all';
+    ok(await until(() => checked(e) === 'all' && !e.q('fl-all').hidden), 'folder → all: режим «Усі файли»');
+    e.dev.scope = 'folder';
+    ok(await until(() => checked(e) === 'folders' && !e.q('fl-grp').hidden), 'all → folder: режим «За папками»');
+    e.dev.scope = null;
+    await sleep(80);
+    ok(checked(e) === 'folders', 'scope = null режим не міняє');
+    ok(scopePosts(e).length === 0, 'жодного POST під час слідкування');
+  }, { scope: 'folder' });
+
+  await scenario('38. Після успішного POST пізній GET зі старим scope не перемикає режим назад', async (e) => {
+    await until(() => checked(e) === 'folders');
+    e.dev.scopeHold = true;                      // пристрій прийняв команду, але scope ще не змінив (підтвердження модуля йде із затримкою)
+    click(modeBtn(e, 'all'));
+    await until(() => scopePosts(e).length === 1);
+    await sleep(150);
+    ok(checked(e) === 'all', 'режим «Усі файли» утримується, поки пристрій ще звітує folder');
+    e.dev.scope = 'all'; e.dev.scopeHold = false;
+    await sleep(100);
+    ok(checked(e) === 'all', 'після підтвердження scope=all режим той самий');
+    e.dev.scope = 'folder';
+    ok(await until(() => checked(e) === 'folders'), 'далі слідкування за пристроєм працює (hold знято підтвердженням)');
+    ok(scopePosts(e).length === 1, 'усе це — один POST');
+  }, { scope: 'folder' });
+
+  await scenario('39. Запасний плоский режим «За папками» теж шле scope = folder', async (e) => {
+    await loaded(e);
+    click(modeBtn(e, 'folders'));
+    ok(await until(() => scopePosts(e).length === 1), 'POST надіслано');
+    ok(JSON.stringify(scopePosts(e)[0].body) === '{"value":"folder"}', 'тіло {"value":"folder"}');
+    ok(await until(() => e.q('fl-grp').children.length === 3), 'плоскі групи (A, B, «Без папки»)');
+    ok(!e.q('fl-grp').classList.contains('tree'), 'не дерево');
+  }, { scope: 'all', folders: [{ n: 'A', from: 0, count: 40, d: 0 }, { n: 'B', from: 40, count: 50 }] });
+
+  await scenario('40. Нових GET /api/player немає; один POST на дію; вихід із Player скидає режим', async (e) => {
+    await until(() => checked(e) === 'folders');
+    await sleep(60);
+    const mark = e.dev.log.length;
+    click(modeBtn(e, 'all'));
+    await until(() => scopePosts(e).length === 1);
+    ok(scopePosts(e).length === 1, 'на клік рівно один POST /api/player/scope');
+    await sleep(60);
+    const after = e.dev.log.slice(mark);
+    ok(after.every((r) => ['/api/player', '/api/player/scope', '/api/player/list', '/api/player/folders'].includes(r.path)), 'після кліку лише відомі адреси: ' + [...new Set(after.map((r) => r.method + ' ' + r.path))].join(', '));
+    ok(after.filter((r) => r.method === 'POST').length === 1, 'з POST після кліку — лише один (scope)');
+    e.stop();
+    ok(await until(() => e.cardHidden()), 'вихід із Player: блок сховано');
+    const posts = scopePosts(e).length;
+    await sleep(60);
+    ok(scopePosts(e).length === posts, 'після виходу POST не повторюється');
+    e.start();
+    ok(await until(() => !e.cardHidden() && checked(e) === 'all'), 'повернення на Player: режим за scope пристрою (all)');
+  }, { scope: 'folder' });
+
   /* P11a: сторінка «Пульт» — дії INPUT_AUX / INPUT_TV видимі й підписані назвами входів. */
   for (const names of [['WiFi Radio', 'Computer', 'Aux', 'Player'], ['Радіо', 'ПК', 'Вертушка', 'Модуль']]) {
     console.log('P11a «Пульт»: ' + names.join(' / '));

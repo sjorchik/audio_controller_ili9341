@@ -7,7 +7,8 @@
    Не більше ОДНОГО запиту до /api/player* у польоті: одна черга api.* + послідовні await; нові запити не стартують, поки йде попередній.
    Усе, що прийшло від пристрою (імена файлів і папок), вставляється ЛИШЕ через el() / textContent.
    P8f-c: якщо КОЖЕН запис /folders має поле d (глибина, proto 6) — «За папками» стає ДЕРЕВОМ (будується на клієнті стеком за d);
-   якщо хоч в одного запису d немає (proto 5) — запасний ПЛОСКИЙ режим без змін. */
+   якщо хоч в одного запису d немає (proto 5) — запасний ПЛОСКИЙ режим без змін.
+   P4c-b: режим списку = scope плеєра (клік → один POST /api/player/scope; початок і слідкування — за scope з onState). */
 (() => {
   const CFG = {
     pageSize: 50,          // limit списку (максимум за контрактом)
@@ -18,7 +19,11 @@
     maxFolderPages: 40,
     maxIndent: 6,          // P8f-c: візуальний відступ дерева обмежено цим числом рівнів
     maxDepth: 15,          // межа поля d за контрактом
+    scopeTimeoutMs: 4000,  // POST /api/player/scope
+    scopeHoldMs: 4000,     // після успішного POST інший scope ігноруємо (модуль підтверджує із затримкою)
   };
+  const SCOPE_MODE = { all: 'all', folder: 'folders' };
+  const MODE_SCOPE = { all: 'all', folders: 'folder' };
   const LINK_MSG = {
     offline: 'Модуль плеєра не відповідає. Перевірте живлення й кабель UART.',
     handshake: 'Модуль плеєра не відповідає. Перевірте живлення й кабель UART.',
@@ -51,6 +56,10 @@
   let note = false;          // після перезавантаження показати «Список змінився, оновлено.»
   let nextTry = 0;           // не раніше цього моменту повторювати перше завантаження
   let shownCur = null;
+  let devScope = null;       // scope пристрою; null = невідомо
+  let scopeBusy = false;     // POST scope у польоті
+  let scopeHold = null;      // {v, until}: чекаємо підтвердження v від пристрою
+  let scopeGen = 0;          // відповідь POST після виходу з Player відкидаємо
 
   /* ---------- Дані ---------- */
   const okItem = (it) => !!it && Number.isInteger(it.i) && it.i >= 0 && typeof it.n === 'string';
@@ -385,12 +394,44 @@
     const m = t.closest('button[data-more]');
     if (m) { if (m === ui.btnAll) moreAll(); else moreGroup(nodeOf.get(m)); }
   });
-  ui.mode.addEventListener('click', (ev) => {
-    const b = ev.target.closest('button[data-m]');
-    if (!b) return;
-    mode = b.dataset.m;
+  /* Клік: оптимістично перемкнути вигляд + один POST (без POST, якщо пристрій уже в цьому scope); помилка → режим за пристроєм + тост. */
+  async function sendScope(target, prevMode) {
+    const my = scopeGen;
+    scopeBusy = true;
+    try {
+      await api.post('/api/player/scope', { value: target }, CFG.scopeTimeoutMs);
+      if (my === scopeGen) scopeHold = { v: target, until: Date.now() + CFG.scopeHoldMs };
+    } catch (e) {
+      if (my === scopeGen) {
+        toast(errorText(e), 'error');
+        mode = devScope ? SCOPE_MODE[devScope] : prevMode;
+      }
+    }
+    if (my !== scopeGen) return;
+    scopeBusy = false;
     render();
     initTree();
+  }
+  /* Пристрій повідомив інший scope, POST не в польоті — режим за пристроєм. */
+  function followScope() {
+    if (!devScope || scopeBusy) return;
+    if (scopeHold) {
+      if (devScope === scopeHold.v || Date.now() >= scopeHold.until) scopeHold = null;
+      else return;
+    }
+    mode = SCOPE_MODE[devScope];
+  }
+  ui.mode.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-m]');
+    if (!b || scopeBusy || !P) return;
+    const m = b.dataset.m;
+    if (!MODE_SCOPE[m] || m === mode) return;
+    const prev = mode;
+    mode = m;
+    render();
+    initTree();
+    if (devScope === MODE_SCOPE[m]) return;
+    sendScope(MODE_SCOPE[m], prev);
   });
 
   /* ---------- Стан від картки плеєра ---------- */
@@ -415,6 +456,7 @@
   /* Вихід із Player / зупинка опитування: запити припиняються (запізнілі відповіді відкидає gen), рядки з DOM прибираються. */
   function release() {
     P = null; note = false; mode = 'all';
+    devScope = null; scopeHold = null; scopeBusy = false; scopeGen++;
     reset();
     render();
   }
@@ -423,9 +465,12 @@
     if (!p) { release(); return; }
     const prev = P;
     P = { link: p.link, active: p.active === true, source: p.source, state: p.state, cur: Number.isInteger(p.cur) ? p.cur : -1 };
+    devScope = p.scope === 'all' || p.scope === 'folder' ? p.scope : null;
+    followScope();
     if (prev && L && (prev.source !== P.source || prev.link !== P.link || (prev.state === 'scan' && P.state !== 'scan'))) check = true;
     markCur(); render();
     step();
+    initTree();
   }
 
   MPC.onState(onPlayerState);
