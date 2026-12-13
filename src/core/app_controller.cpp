@@ -233,6 +233,7 @@
 #include "config/player_config.h"    // [P2]
 #include "core/media_link.h"          // [P2] MediaLink (команди Player)
 #include "core/player_logic.h"         // [P2]
+#include "core/module_sleep.h"         // [P13a] сон / пробудження media-модуля
 #include "core/player_settings.h"      // [P5a] налаштування плеєра (NVS `mp`, пауза після лінку)
 #include "core/player_bridge.h"        // [P2] MediaState -> PlayerInfo
 #include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(); [P6] 1 = Computer, 2 = Aux, 3 = Плеєр — усі через line_path
@@ -1875,10 +1876,27 @@ void playerSettingsTick() {
     }
 }
 
+// [P13a] Сон / пробудження media-модуля: SRC,off поза Player і в standby, SRC,<останнє> при вході на Player.
+// Рішення — core/module_sleep_logic (тести на ПК); тут лише знімок стану й виклик.
+void moduleSleepTick() {
+#if FEATURE_MODULE_SLEEP
+    MediaState* ms = mediaStateBuf();
+    if (ms == nullptr) {
+        return;
+    }
+    const bool have = MediaLink::getState(*ms);
+    const bool standby = logicallyStandby();
+    const bool onPlayer = (s_input == inputs_cfg::kPlayer) && !standby;
+    const bool online = have && MediaLink::linkState() == LinkState::Online;
+    ModuleSleep::tick(millis(), online, onPlayer, standby, PlayerSettings::get().autostart != 0, *ms);
+#endif
+}
+
 // Міст MediaLink -> AppStateData::player. На вході Player — повний стан, коли змінилось дзеркало (rev);
 // на інших входах — лише link (і одноразове очищення решти після виходу з Player). Викликати під s_lock.
 void syncPlayerState(bool force) {
     playerSettingsTick();  // [P5a]
+    moduleSleepTick();     // [P13a]
     const bool onPlayer = (s_input == inputs_cfg::kPlayer) && !logicallyStandby();
     if (!onPlayer) {
         LinkState link = MediaLink::linkState();

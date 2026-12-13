@@ -46,3 +46,7 @@
 #error "FEATURE_AMP_MUTE requires FEATURE_AMP_STANDBY"
 #endif
 
+
+// [P13a] Сон / пробудження media-модуля: SRC,off поза входом Player і в standby, SRC,<останнє> при вході на Player,
+// AUTOSTART модуля завжди 0 (автозапуск керує S3). 0 — поведінка точно як до P13a (включно з користувацьким AUTOSTART).
+#define FEATURE_MODULE_SLEEP 1

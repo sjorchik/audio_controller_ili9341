@@ -29,7 +29,13 @@ bool s_begun = false;
 // Провайдер початкових значень (задача media_link, під м'ютексом лінка): коротко, без блокувань.
 bool initialProvider(MediaLinkCore::InitialValues& iv, void*) {
     s_epoch.fetch_add(1);
-    const InitialPlan plan = planInitial(unpack(s_word.load()));
+    InitialPlan plan = planInitial(unpack(s_word.load()));
+#if FEATURE_MODULE_SLEEP
+    // [P13a] AUTOSTART модуля завжди 0: автозапуск керує S3 (користувацьке значення лишається в NVS `mp`).
+    plan.sendAutostart = true;
+    plan.autostart = false;
+    plan.any = true;
+#endif
     if (!plan.any) {  // нічого не слати (null) — SHUF / REP / SCOPE S3 не зберігає
 #if PLAYER_DEBUG
         s_lastSkip.store(0xFF);

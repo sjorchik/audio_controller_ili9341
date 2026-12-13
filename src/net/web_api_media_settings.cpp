@@ -103,9 +103,11 @@ void handlePost(AsyncWebServerRequest* req) {
     // 2) якщо лінк Online — одразу відправити змінені поля. Невдача черги не скасовує збереження: значення піде після HELLO.
     bool queueFull = false;
     if (MediaLink::linkState() == LinkState::Online) {
+#if !FEATURE_MODULE_SLEEP  // [P13a] AUTOSTART модуля завжди 0: користувацьке значення живе лише на S3
         if (p.hasAutostart && (p.autostart == 0 || p.autostart == 1)) {
             if (!MediaLink::setAutostart(p.autostart == 1)) queueFull = true;
         }
+#endif
         for (int i = 0; i < ps::kSlotCount; ++i) {
             if (p.hasLvl[i] && p.lvl[i] != player_settings_cfg::kUnsetLvl) {
                 if (!MediaLink::setLevelDb(ps::slotToProto(static_cast<ps::Slot>(i)), p.lvl[i])) queueFull = true;
