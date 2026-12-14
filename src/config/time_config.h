@@ -6,7 +6,7 @@
 
 // Serial-лог сервісу: "[TIME] waiting for Wi-Fi", "[TIME] sync started", "[TIME] synced ...".
 // Вимкнути = 0.
-#define TIME_DEBUG 1
+#define TIME_DEBUG 0
 
 // Тестовий режим для hwcheck: раз на секунду друкує "[TIME] local=... valid=... sinceSync=...",
 // а при старті — одноразову перевірку переходу на літній / зимовий час на фіксованих епохах

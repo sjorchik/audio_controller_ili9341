@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 // Serial-лог кожної події кнопок і енкодера: "[BTN] UP short", "[ENC] CW delta=2".
-#define INPUT_DEBUG 1
+#define INPUT_DEBUG 0
 
 // Тимчасовий вивід усіх подій з EventBus у main.cpp ("[EVT] ...").
 // [Prompt 8] ЗМІНЕНО: 1 -> 0. Тепер EventBus читає AppController; два читачі

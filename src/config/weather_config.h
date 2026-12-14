@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 // Serial-лог сервісу з тегом [WX]. Вимкнути = 0.
-#define WEATHER_DEBUG 1
+#define WEATHER_DEBUG 0
 
 // Тестовий режим для hwcheck: раз на kTestPeriodMs друкує стан сервісу, вільну внутрішню RAM
 // (free / largest / minEver) і запас стека задачі; [S2b2] на КОЖЕН мережевий запит друкує транспорт

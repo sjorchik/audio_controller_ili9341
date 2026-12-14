@@ -14,7 +14,7 @@
 #include "config/display_config.h"  // display_cfg::kTaskPriority (для static_assert)
 
 // Serial-лог менеджера: "[WIFI] STA: connected ..." Вимкнути = 0.
-#define WIFI_MANAGER_DEBUG 1
+#define WIFI_MANAGER_DEBUG 0
 
 namespace wifi_cfg {
 

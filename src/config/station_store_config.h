@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 // Serial-лог модуля ("[STATIONS] ...").
-#define STATION_STORE_DEBUG 1
+#define STATION_STORE_DEBUG 0
 
 // Тестовий режим: Serial-команди st.list / st.export / st.reset / st.import
 // (stations/station_store_test.*).

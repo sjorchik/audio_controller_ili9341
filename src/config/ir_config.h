@@ -13,7 +13,7 @@
 
 // Serial-лог кожного валідного кадру: "[IR] addr=0 cmd=16 toggle=1 rc5x=0"
 // та кроків режиму навчання. Окремо від INPUT_DEBUG.
-#define IR_DEBUG 1
+#define IR_DEBUG 0
 
 namespace ir_cfg {
 

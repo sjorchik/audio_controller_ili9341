@@ -23,12 +23,12 @@
 #define AUDIO_PLAYER_TEST 0
 
 // Serial-лог плеєра: зміни стану, мʼют, перепідключення ("[PLAYER] ...").
-#define AUDIO_PLAYER_DEBUG 1
+#define AUDIO_PLAYER_DEBUG 0
 
 // Друкувати в Serial кожен рядок, який бібліотека віддає в audio_info.
 // Дуже багатослівно, але корисно при першому запуску (видно "stream ready",
 // HTTP-коди, помилки). Вимкнути після налагодження.
-#define AUDIO_PLAYER_LOG_LIBRARY 1
+#define AUDIO_PLAYER_LOG_LIBRARY 0
 
 // Стиль callback-ів ESP32-audioI2S — ЗАЛЕЖИТЬ ВІД ВЕРСІЇ БІБЛІОТЕКИ (звірити!):
 //   1 = глобальні функції audio_info(), audio_showstation(), audio_showstreamtitle(),
