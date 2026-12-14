@@ -1,5 +1,6 @@
 'use strict';
-// P10b: статична перевірка єдиної мапи помилок. Без залежностей: node run.js  (з будь-якої теки)
+// P10b: статична перевірка єдиної мапи помилок. P5d: тексти налаштування «Автозапуск».
+// Без залежностей: node run.js  (з будь-якої теки)
 const fs = require('fs'), path = require('path');
 const root = path.resolve(__dirname, '..', '..', 'webui');
 let ok = 0, bad = 0;
@@ -28,4 +29,23 @@ check(/P5B-PURE-BEGIN/.test(src['settings.js']) && /P5B-PURE-END/.test(src['sett
 const css = fs.readFileSync(path.join(root, 'css', 'app.css'), 'utf8');
 check(!/\.param-actions\b/.test(css), '.param-actions видалено');
 check(/\.toast-ok/.test(css) && /\.toast-error/.test(css), '.toast-ok / .toast-error збережено');
+
+// P5d: тексти налаштування «Автозапуск при вході на Player»
+const st = src['settings.js'];
+const html = fs.readFileSync(path.join(root, 'settings.html'), 'utf8');
+// (а) старих фраз (стара поведінка «модуль сам відновлює», назва «Автостарт») немає ні в js, ні в html
+const OLD = [/сам відновлює/, /стартує без джерела/, /за замовчуванням модуля/, /Автостарт/];
+for (const re of OLD) {
+  check(!re.test(st), 'settings.js: лишився старий текст ' + re);
+  check(!re.test(html), 'settings.html: лишився старий текст ' + re);
+}
+// (б) нові тексти присутні
+const NEW = ['Автозапуск при вході на Player', 'відтворення продовжується з останнього треку', 'стартує на паузі',
+  'Поза входом Player медіамодуль вимикається', 'Bluetooth-телефон відключається'];
+for (const s of NEW) check(st.includes(s), 'settings.js: немає нового тексту «' + s + '»');
+// (в) логіка не змінена: тіла запитів перемикача лишились рівно по одному разу, нових шляхів API у settings.js не з'явилось
+check((st.match(/plPostSettings\(\{ autostart: plUi\.box\.checked \}, \[\], true\)/g) || []).length === 1, 'autostart: обробник change без змін');
+check((st.match(/plPostSettings\(\{ autostart: PS\.data\.autostart === null \? PL\.autoDef : null \}, \[\], true\)/g) || []).length === 1, 'autostart: обробник «Задати / Скинути» без змін');
+check(!/\/api\/player\/(autostart|wake|sleep)\b/.test(st), 'settings.js: нових ендпоінтів автозапуску немає');
+
 console.log(ok + ' ok, ' + bad + ' FAIL'); process.exit(bad ? 1 : 0);

@@ -590,8 +590,9 @@
     const box = el('input', { type: 'checkbox', id: 'pl-auto' });
     const autoLbl = el('span');
     const autoBtn = btn('Задати', 'pl-small');
-    const auto = sec('Автостарт', el('label', { class: 'switch' }, box, autoLbl), el('div', { class: 'pl-actions' }, autoBtn),
-      el('p', { class: 'hint' }, 'Після завантаження модуль сам відновлює останнє джерело (SD, USB або BT) і трек. Вимкнено — стартує без джерела.'));
+    const auto = sec('Автозапуск', el('label', { class: 'switch' }, box, autoLbl), el('div', { class: 'pl-actions' }, autoBtn),
+      el('p', { class: 'hint' }, 'Увімкнено: при вході на вхід Player відтворення продовжується з останнього треку. Вимкнено: джерело вмикається, але відтворення стартує на паузі (на мить може бути чутно початок треку).'),
+      el('p', { class: 'hint' }, 'Поза входом Player медіамодуль вимикається: Bluetooth-телефон відключається, при поверненні модуль вмикає останнє джерело.'));
     const lvl = sec('Рівень (LVL)', ...rows.map((r) => r.wrap),
       el('p', { class: 'hint' }, 'Рівень модуля плеєра перед аналоговим входом. Значення вище \u221220 дБ можуть перевантажити вхід АЦП (дільника немає) \u2014 піднімайте поступово й слухайте на спотворення.'));
     const btState = el('p', { class: 'pl-bt-state' });
@@ -615,7 +616,7 @@
     if (!PS.autoBusy) plUi.box.checked = a === null ? PL.autoDef : a;
     plUi.box.disabled = plUi.autoBtn.disabled = !d;
     plUi.auto.classList.toggle('pl-unset', !!d && a === null);
-    setText(plUi.autoLbl, a === null && d ? 'Автостарт: не задано (за замовчуванням модуля)' : 'Автостарт');
+    setText(plUi.autoLbl, a === null && d ? 'Автозапуск при вході на Player: не задано (діє як увімкнено)' : 'Автозапуск при вході на Player');
     setText(plUi.autoBtn, a === null ? 'Задати' : 'Скинути');
 
     plUi.rows.forEach((r) => {
