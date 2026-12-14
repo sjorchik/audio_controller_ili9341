@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""P14a: статична перевірка репозиторію перед релізом (без пристрою).
+"""P14a / P14b: статична перевірка репозиторію перед релізом (без пристрою).
 
-Запуск з будь-якої теки:  python tools/release_check.py
+Запуск з будь-якої теки:  python tools/release_check.py [--version X.Y.Z]
 Лише стандартна бібліотека; потрібен git у PATH. Нічого в репозиторії не змінює.
 Код виходу: 0 - усі перевірки PASS, 1 - є FAIL.
+Без --version очікується EXPECTED_VERSION (версія прошивки S3 для поточного релізу).
 
 Релізні значення й шаблони застарілих рядків - у таблицях нижче: при наступній зміні
 версії протоколу / NVS оновлюйте їх тут.
 """
+import argparse
+import configparser
 import io
 import os
 import re
@@ -36,6 +39,18 @@ CONSTANTS = (
 )
 
 GITIGNORE_REQUIRED = ("_dumps/", "node_modules/", "*.exe")
+
+# (ж) Версія прошивки S3: web_api_cfg::kFirmwareVersion. Для наступних релізів:
+# змініть EXPECTED_VERSION тут або запускайте з --version X.Y.Z.
+EXPECTED_VERSION = "1.0.0"
+VERSION_FILE = "src/config/web_api_config.h"
+
+# (з) Закріплення залежностей у platformio.ini: ці опції мають містити лише точні версії / коміти.
+PIN_OPTIONS = ("platform", "lib_deps", "platform_packages")
+EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$")
+BRANCH_REFS = ("master", "main", "develop", "dev", "trunk", "head", "latest")
+ARCHIVE_SUFFIXES = (".zip", ".tar.gz", ".tgz", ".tar.bz2")
+LOCAL_SCHEMES = ("file", "symlink")
 
 # (д) Чого не має бути серед відстежуваних файлів. tools/build_web.py - інструмент, а не артефакт.
 TRACKED_ALLOWED = ("tools/build_web.py",)
@@ -146,6 +161,74 @@ def check_gitignore():
     check("(d) .gitignore entries", ["missing: " + p for p in GITIGNORE_REQUIRED if p not in lines])
 
 
+def check_version(expected):
+    found = re.findall(r'constexpr\s+const\s+char\s*\*\s*kFirmwareVersion\s*=\s*"([^"]*)"', read(VERSION_FILE))
+    if len(found) != 1:
+        bad = ["%s: kFirmwareVersion defined %d times" % (VERSION_FILE, len(found))]
+    elif found[0] != expected:
+        bad = ["%s: kFirmwareVersion = \"%s\" (release: \"%s\")" % (VERSION_FILE, found[0], expected)]
+    else:
+        bad = []
+    check("(g) kFirmwareVersion == %s" % expected, bad)
+
+
+def floating_reason(spec):
+    """Повертає причину, чому залежність 'плаваюча', або None, якщо вона закріплена."""
+    spec = spec.strip()
+    m = re.match(r"^[^=\s]+\s*=\s*(\w+://.*)$", spec)  # "name=https://..."
+    if m:
+        spec = m.group(1)
+    if "latest" in spec.lower():
+        return "latest"
+    scheme = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://", spec)
+    if scheme:
+        if scheme.group(1).lower() in LOCAL_SCHEMES:
+            return None
+        if "#" in spec:
+            ref = spec.split("#", 1)[1].strip()
+            return "branch ref #" + ref if (not ref or ref.lower() in BRANCH_REFS) else None
+        if spec.split("?", 1)[0].lower().endswith(ARCHIVE_SUFFIXES):
+            return None  # архів конкретного релізу
+        return "URL without #<sha|tag>"
+    if "@" not in spec:
+        return "no version"
+    version = spec.rsplit("@", 1)[1].strip()
+    if version.startswith("=="):
+        version = version[2:].strip()
+    if not EXACT_VERSION.match(version):
+        return "not an exact version (%s)" % version
+    return None
+
+
+def check_pins():
+    cp = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    cp.optionxform = str
+    cp.read_string(read("platformio.ini"))
+    bad, count = [], 0
+    for section in cp.sections():
+        for opt in PIN_OPTIONS:
+            if not cp.has_option(section, opt):
+                continue
+            for line in cp.get(section, opt).splitlines():
+                spec = re.split(r"\s+;", line)[0].strip()
+                if not spec or spec.startswith("${"):
+                    continue
+                count += 1
+                why = floating_reason(spec)
+                if why:
+                    bad.append("platformio.ini [%s] %s: %s  <- %s" % (section, opt, spec, why))
+    check("(h) platformio.ini: no floating deps (%d)" % count, bad)
+
+
+def check_gitignore_truncated():
+    bad = []
+    for num, line in enumerate(read(".gitignore").splitlines(), 1):
+        s = line.strip()
+        if s and not s.startswith("#") and s.endswith("."):
+            bad.append(".gitignore:%d truncated line: %s" % (num, s))
+    check("(i) .gitignore: no truncated lines", bad)
+
+
 def tracked_files():
     return [p for p in git("ls-files", "-z").split("\0") if p]
 
@@ -187,6 +270,12 @@ def main():
         sys.stdout.reconfigure(errors="replace")
     except AttributeError:
         pass
+    ap = argparse.ArgumentParser(description="Static pre-release check of the repository.")
+    ap.add_argument("--version", default=EXPECTED_VERSION, metavar="X.Y.Z",
+                    help="expected firmware version (default: %s)" % EXPECTED_VERSION)
+    args = ap.parse_args()
+    if not EXACT_VERSION.match(args.version):
+        ap.error("--version must look like X.Y.Z")
     files = tracked_files()
     check_macros()
     check_constants()
@@ -194,6 +283,9 @@ def main():
     check_gitignore()
     check_tracked(files)
     check_docs(files)
+    check_version(args.version)
+    check_pins()
+    check_gitignore_truncated()
 
     print("%-52s %s" % ("check", "result"))
     print("-" * 60)

@@ -3,7 +3,7 @@
 Документ-контракт для фронтенду. Опис ПОВНИЙ і самодостатній: C++ читати не треба.
 Версія контракту: **P50a + D2b + P4a** (4 входи: Радіо, Computer, Aux, Player; цифровий баланс і EQ по входах, без аудіочіпів;
 D2b: код помилки `inputNames` — `expected_array_of_inputs`, `enabledMask` до 15). Історія: Prompt 18 (прошивка
-`0.18.0`, див. `GET /api/system`); семантику `station.name` уточнено в Prompt 20b; Prompt 25: поле станції `levelDb`
+`1.0.0`, див. `GET /api/system`); семантику `station.name` уточнено в Prompt 20b; Prompt 25: поле станції `levelDb`
 (§5); Prompt 29: кілька збережених Wi-Fi мереж (§7); Prompt 30: еквалайзер `GET` / `POST /api/eq` (§11);
 Prompt 39: відключення входів `GET` / `POST /api/inputs` (§12), причина `409 input_disabled`; P46–P49: профіль входу =
 {гучність, пресет EQ, баланс}, EQ і баланс по входах; P48a: аудіочіпи вирізано, 3 логічні входи;
@@ -577,7 +577,7 @@ WPA2-Enterprise не підтримується; відкриті мережі (
 
 ```json
 {
-  "firmware": {"version": "0.18.0", "buildDate": "Oct  4 2026", "buildTime": "17:42:11", "sdk": "v5.5.2"},
+  "firmware": {"version": "1.0.0", "buildDate": "Oct  4 2026", "buildTime": "17:42:11", "sdk": "v5.5.2"},
   "chip": {"model": "ESP32-S3", "revision": 0, "cores": 2, "cpuMhz": 240},
   "mode": "Radio",
   "uptimeMs": 123456,
