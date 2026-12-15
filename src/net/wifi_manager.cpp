@@ -34,6 +34,7 @@
 #include "config/defaults.h"
 #include "config/wifi_config.h"
 #include "core/app_controller.h"  // [Prompt 48c] prepareForRestart()
+#include "core/heap_diag.h"       // [P15a]
 #include "net/mdns.h"
 #include "net/wifi_networks.h"
 
@@ -558,6 +559,7 @@ void onConnected() {
              static_cast<int>(s_rssi), static_cast<int>(s_channel));
     WIFI_LOG("task stack free (min): %u bytes\n",
              static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
+    HEAP_DIAG("wifi_up");  // [P15a] IP отримано (до старту mDNS)
     MdnsManager::begin();  // ідемпотентно: реально стартує лише один раз
 }
 

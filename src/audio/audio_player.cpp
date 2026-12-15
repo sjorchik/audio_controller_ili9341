@@ -28,6 +28,7 @@
 #include "config/line_path_config.h"  // [Prompt 48d] LINE_PATH_ENABLE (раніше ADC_VU_ENABLE через adc_vu_config.h)
 #include "config/pins.h"
 #include "config/xsmt_config.h"          // [Prompt X1]
+#include "core/heap_diag.h"              // [P15a]
 
 #if AUDIO_PLAYER_DEBUG
 #define PLAYER_LOG(...) Serial.printf(__VA_ARGS__)
@@ -473,6 +474,14 @@ void setState(PlayerState ns, const char* why) {
     s_stateSinceMs = millis();
     if (ns == PlayerState::Playing) {
         s_playingSinceMs = s_stateSinceMs;
+#if RADIO_HEAP_DIAG
+        // [P15a2] Перший перехід у Playing за запуск = TLS і потік справді пройшли (видно і в логу після EN).
+        static bool s_heapConnectedLogged = false;  // лише задача плеєра (setState викликається з неї)
+        if (!s_heapConnectedLogged) {
+            s_heapConnectedLogged = true;
+            HEAP_DIAG("connected");
+        }
+#endif
     }
     XSMT_EVT("player state %s -> %s", AudioPlayer::stateName(old), AudioPlayer::stateName(ns));
     PLAYER_LOG("[PLAYER] state %s -> %s%s%s\n", AudioPlayer::stateName(old),
@@ -606,11 +615,16 @@ void connectNow(bool isReconnect) {
     s_evtSampleRate = false;  // [X1d]
     s_bufPercent = 0;
 
+    HEAP_DIAGF_BLOCKS("before_connect reconnects=%lu", static_cast<unsigned long>(s_reconnectCount));  // [P15a][P15a2] + free_blocks / allocated_blocks
+    HEAP_DIAG_TRIAL("before_connect");  // [P15a2] пробні виділення розміру TLS-буферів (одразу після знімка, до connecttohost)
     XSMT_EVT("player connecttohost begin");
     const bool ok = s_audio->connecttohost(s_url);
     s_connectedAtMs = millis();
     XSMT_EVT("player connecttohost end ok=%d", ok ? 1 : 0);
     if (!ok) {
+        HEAP_DIAGF("tls_fail reconnects=%lu", static_cast<unsigned long>(s_reconnectCount));  // [P15a]
+        HEAP_DIAG_TRIAL("tls_fail");  // [P15a2]
+        HEAP_DIAG_FAIL_INFO("tls_fail");  // [P15a]
         failStream("connecttohost failed");
         return;
     }

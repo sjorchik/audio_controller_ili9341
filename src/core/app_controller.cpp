@@ -236,6 +236,7 @@
 #include "core/module_sleep.h"         // [P13a] сон / пробудження media-модуля
 #include "core/player_settings.h"      // [P5a] налаштування плеєра (NVS `mp`, пауза після лінку)
 #include "core/player_bridge.h"        // [P2] MediaState -> PlayerInfo
+#include "core/heap_diag.h"            // [P15a]
 #include "config/inputs_config.h"    // [D2a] inputs_cfg::usesLinePath(); [P6] 1 = Computer, 2 = Aux, 3 = Плеєр — усі через line_path
 // [Prompt 25] Рівень виходу декодера по станціях (Station::levelDb). startStream() — ЄДИНЕ місце
 // запуску потоку (старт, standby, вибір зі списку, LEFT/RIGHT, веб StationPlay, відкладений
@@ -1437,6 +1438,9 @@ void lineSetState(LineState st) {
     }
     APP_LOG("line: %s -> %s\n", lineStateName(s_lineState), lineStateName(st));
     s_lineState = st;
+    if (st == LineState::Active) {
+        HEAP_DIAG("line_running");  // [P15a]
+    }
     syncLineMute();  // мʼют проходу залежить від стану
 }
 
@@ -1521,6 +1525,7 @@ void lineRelease() {
 
 // Ресурси звільнено (або вийшов час): вирішуємо, що далі, за ПОТОЧНИМ станом пристрою.
 void lineReleaseDone(uint32_t now) {
+    HEAP_DIAG("line_released");  // [P15a] returnToRadio() виконано, ресурси проходу звільнено
     const LineAfter after = s_lineAfter;
     s_lineAfter = LineAfter::Auto;
     lineSetState(LineState::Off);
@@ -1733,6 +1738,8 @@ inline void routeInput() {
 // Увімкнення: режим за s_input, перехід, вхід у чіпі, запуск потоку для Radio.
 // Вхід/станцію викликач уже поклав у s_input/s_station.
 void powerOnTransition() {
+    HEAP_DIAGF("power_on_begin %u %s", static_cast<unsigned>(s_input),
+               (s_input < defaults::kInputCount) ? defaults::kInputNames[s_input] : "?");  // [P15a]
     s_mode = (s_input == 0) ? Mode::Radio : Mode::ExternalInput;
     s_target = AdjustTarget::Volume;  // [Prompt 31] після вмикання/виходу зі standby — гучність
     s_menuCtx = MenuContext::None;
@@ -1744,6 +1751,7 @@ void powerOnTransition() {
     loadActiveFromProfile(s_input);
     routeInput();  // [Prompt 47c] радіо: чип + EQ + потік; зовнішній вхід: старт проходу (чип — перед requestStart())
     publishStationName();  // [Prompt 20b]
+    HEAP_DIAG("power_on_done");  // [P15a]
 }
 
 // --- Дії -------------------------------------------------------------------
@@ -2060,6 +2068,8 @@ void changeInput(uint8_t newIdx) {
     APP_LOG("input %u -> %u (%s)\n", static_cast<unsigned>(s_input),
             static_cast<unsigned>(newIdx),
             newIdx < defaults::kInputCount ? defaults::kInputNames[newIdx] : "?");
+    HEAP_DIAGF("input_change_begin %u>%u %s", static_cast<unsigned>(s_input), static_cast<unsigned>(newIdx),
+               newIdx < defaults::kInputCount ? defaults::kInputNames[newIdx] : "?");  // [P15a]
 
     closeEq("input_change");  // [Prompt 49a] зміна входу з будь-якого джерела закриває екран «EQ + баланс»
     captureActiveProfile();  // [Prompt 21b] профіль старого входу фіксуємо ДО зміни s_input
@@ -2082,6 +2092,8 @@ void changeInput(uint8_t newIdx) {
     publishStationName();  // [Prompt 20b]: вхід Radio -> назва зі списку, інакше порожньо
     syncPlayerState(true);  // [P2] вхід на Player — повний стан одразу; вихід — лише link
     s_persistNeeded = true;
+    HEAP_DIAGF("input_change_done %u %s", static_cast<unsigned>(newIdx),
+               newIdx < defaults::kInputCount ? defaults::kInputNames[newIdx] : "?");  // [P15a]
 }
 
 void stepInput(int dir) {

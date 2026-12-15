@@ -24,6 +24,8 @@
 // - [Prompt 13] WebServerManager::begin() викликається ПІСЛЯ AppController::begin()
 //   (потрібні AppState і Settings); сервер сам піднімається, коли WifiManager дасть STA.
 // - [Prompt 47d] adc_vu видалено: VU зовнішніх входів виробляє line_path (initAdcVu() більше немає).
+// - [P15b] tlsPsramInstall() у setup() одразу після банера Serial, до Wi-Fi / погоди / плеєра: великі виділення
+//   mbedtls (TLS-буфери) йдуть у PSRAM (core/tls_psram.*, config/tls_psram_config.h).
 // - [Prompt 23c] Перший рядок setup() — AmpStandby::begin(): пін standby підсилювача в LOW
 //   до ініціалізації аудіо; HIGH ставить лише AppController (powerOnTransition()).
 
@@ -51,6 +53,8 @@
 #include "config/settings_config.h"  // [Prompt 6] ДОДАНО
 #include "config/station_store_config.h"  // [Prompt 11] ДОДАНО
 #include "core/app_controller.h"  // [Prompt 8] ДОДАНО
+#include "core/heap_diag.h"       // [P15a]
+#include "core/tls_psram.h"       // [P15b]
 #include "core/events.h"
 #include "core/settings.h"       // [Prompt 6] ДОДАНО
 #include "core/settings_test.h"  // [Prompt 6] ДОДАНО
@@ -373,6 +377,10 @@ void setup() {
     Serial.println("[MAIN] Amp standby control disabled");
 #endif
 
+    // [P15b] Хук mbedtls (великі TLS-буфери -> PSRAM): найраніше місце після Serial, до Wi-Fi / погоди / плеєра
+    // (до першого виділення через mbedtls). Нічого не блокує; при TLS_PSRAM == 0 — порожня заглушка.
+    tlsPsramInstall();
+
     // Утримання OK при старті = запит скидання Wi-Fi.
     // Перевірка йде ДО запуску задач і не залежить від EventBus.
     // Без утримання повертається за ~5 мс.
@@ -389,6 +397,8 @@ void setup() {
 
     // [Prompt 6] ДОДАНО: Settings до аудіопроцесора й дисплея.
     initSettings();
+    HEAP_DIAG_BOOT();  // [P15a] [BOOT] reset_reason + вхід, що буде відновлено
+    HEAP_DIAG("boot_settings");  // [P15a]
 
     if (!EventBus::begin()) {
         Serial.println("[MAIN] EventBus init failed");
@@ -440,9 +450,11 @@ void setup() {
     // [Prompt 44] ДОДАНО. [Prompt 47c] ПЕРЕНЕСЕНО ПЕРЕД AppController: begin() проходу має відбутись до першого
     // powerOnTransition() контролера (стартує на зовнішньому вході й одразу керує LinePath).
     initLinePath();
+    HEAP_DIAG("boot_ready");  // [P15a] після [LINE] ready (line_path begin(): ресурси I2S1 ще не створено)
 
     // [Prompt 8] ДОДАНО: AppController після input_selector, плеєра, line_path й Settings.
     initAppController();
+    HEAP_DIAG("boot_app_ready");  // [P15a]
 
     // [Prompt 47d] initAdcVu() видалено: VU зовнішніх входів тепер виробляє line_path (ініціалізується вище).
 
