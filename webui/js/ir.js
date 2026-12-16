@@ -1,5 +1,5 @@
 'use strict';
-/* Сторінка «Пульт» (Prompt 22; P51b: українські підписи, лише навчальні дії, назви входів; W4b: групи — картки-списки `.card-flush` + `ul.rows`). Залежить від common.js і nav.js.
+/* Сторінка «Пульт» (Prompt 22; P16d: код Panasonic; P51b: українські підписи, лише навчальні дії, назви входів; W4b: групи — картки-списки `.card-flush` + `ul.rows`). Залежить від common.js і nav.js.
    Навчання виконує пристрій (режим IrLearn); сторінка ініціює його й опитує /api/ir/learn/status.
    Таймаути навчання (Waiting / Conflict) на пристрої є: статус Timeout лишається, доки не буде cancel / нове навчання. */
 (() => {
@@ -37,6 +37,25 @@
     return m ? { n: 'Цифра ' + m[1], g: 'play' } : { n: a, g: 'other' };
   }
   const lbl = (a) => (a ? info(a).n : 'іншою дією');
+
+  /* P16d: підпис коду кнопки. Відповідь /api/ir/actions: RC5 — `addr` + `cmd` (поля `proto` немає або "rc5"),
+     Panasonic — `proto` = "panasonic" + `code` ("0x" і 12 hex), без `addr` / `cmd`. Невідомий `proto` — показуємо його й `code`
+     як є. Повертає {head, mono}: head — звичайний текст, mono — код для моноширинного показу (може бути ''). Без винятків. */
+  /* P16D-PURE-BEGIN */
+  function formatCode(a) {
+    if (!a || !a.learned) return { head: 'не навчено', mono: '' };
+    const has = (v) => v !== undefined && v !== null;
+    const code = typeof a.code === 'string' && a.code !== '' ? a.code : '';
+    const raw = has(a.proto) ? a.proto : 'rc5';
+    if (typeof raw !== 'string' || raw === '') return { head: 'невідомий протокол ', mono: code || '—' };
+    const low = raw.toLowerCase();
+    if (low === 'rc5') {
+      if (has(a.addr) && has(a.cmd)) return { head: 'адр. ' + a.addr + ' · ком. ' + a.cmd, mono: '' };
+      return code ? { head: 'RC5 ', mono: code } : { head: 'RC5 (код невідомий)', mono: '' };
+    }
+    return { head: (low === 'panasonic' ? 'Panasonic' : raw) + ' ', mono: code || '—' };
+  }
+  /* P16D-PURE-END */
 
   /* Стани LearnStatus (web_api.md §6.5): [бейдж, вигляд бейджа, підказка] */
   const LSTAT = {
@@ -81,14 +100,14 @@
       const items = [];
       list.forEach((a) => {
         const n = info(a.action).n;
-        const code = a.learned ? 'адр. ' + a.addr + ' · ком. ' + a.cmd : 'не навчено';
+        const fc = formatCode(a);
         const del = a.learned && el('button', { class: 'btn btn-ghost btn-icon', type: 'button', 'data-act': 'clear', 'aria-label': 'Очистити «' + n + '»' });
         if (del) setIcon(del, 'trash');
         const li = el('li', { class: 'station', 'data-action': a.action },
           el('div', { class: 'station-main' },
             el('div', { class: 'station-text' },
               el('div', { class: 'station-name' }, n),
-              el('div', { class: 'station-url muted num' }, (n !== a.action ? a.action + ' · ' : '') + code))),
+              el('div', { class: 'station-url muted num' }, (n !== a.action ? a.action + ' · ' : '') + fc.head, fc.mono ? el('code', null, fc.mono) : null))),
           el('div', { class: 'station-actions' },
             el('span', { class: 'badge' + (a.learned ? ' badge-ok' : '') }, a.learned ? 'Навчено' : 'Не навчено'),
             el('button', { class: 'btn' + (a.learned ? '' : ' btn-primary'), type: 'button', 'data-act': 'learn' }, a.learned ? 'Перенавчити' : 'Навчити'),
