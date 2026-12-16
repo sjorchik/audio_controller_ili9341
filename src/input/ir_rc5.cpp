@@ -11,9 +11,12 @@
 #include "freertos/task.h"
 
 #include "config/ir_config.h"
+#include "config/ir_panasonic_config.h"  // [P16b]
 #include "config/ir_raw_dump_config.h"  // [P16a]
 #include "config/pins.h"
 #include "core/events.h"
+#include "core/ir_panasonic.h"       // [P16b]
+#include "core/ir_repeat_tracker.h"  // [P16b]
 #include "input/ir_raw_dump.h"  // [P16a] (порожній при IR_RAW_DUMP = 0)
 
 #if IR_RAW_DUMP
@@ -132,16 +135,18 @@ struct MapEntry {
     uint8_t cmd;
 };
 
-// [P16a] Розмір буфера прийому й поріг «кінець кадру». При IR_RAW_DUMP = 0 значення ТІ САМІ, що були
-// (ir_cfg::kRmtRxBufSymbols, ir_cfg::kRmtIdleThresholdUs): поведінка RC5 не змінюється. При 1 межі
-// розширені: лідер NEC (mark 9 мс) довший за RC5-поріг 4 мс і розірвав би кадр.
+// [P16a] / [P16b] Розмір буфера прийому й поріг «кінець кадру». При IR_RAW_DUMP = 0 — значення з
+// ir_panasonic_cfg (кадр Panasonic: 50 символів, лідер 3,5 мс); RC5 коротший за обидві межі, а пауза між
+// його кадрами значно довша за поріг. При 1 — значення дампу (лідер NEC: mark 9 мс).
 #if IR_RAW_DUMP
 constexpr size_t kRxBufSymbols = ir_raw_dump_cfg::kMaxPairs;
 constexpr uint32_t kRxIdleThresholdUs = ir_raw_dump_cfg::kIdleThresholdUs;
 volatile int64_t gDoneUs = 0;  // esp_timer_get_time() із колбека RMT; читає лише задача приймання
 #else
-constexpr size_t kRxBufSymbols = ir_cfg::kRmtRxBufSymbols;
-constexpr uint32_t kRxIdleThresholdUs = ir_cfg::kRmtIdleThresholdUs;
+constexpr size_t kRxBufSymbols = ir_panasonic_cfg::kRxBufSymbols;
+constexpr uint32_t kRxIdleThresholdUs = ir_panasonic_cfg::kRxIdleThresholdUs;
+static_assert(kRxBufSymbols >= ir_cfg::kRmtRxBufSymbols, "RX buffer must not shrink for RC5");
+static_assert(kRxIdleThresholdUs >= ir_cfg::kRmtIdleThresholdUs, "idle threshold must not shrink for RC5");
 #endif
 
 SemaphoreHandle_t gMutex = nullptr;  // захищає gMap* та gLearn*
@@ -594,6 +599,38 @@ void handleFrame(const IrRc5Frame& f, Tracker& t) {
     }
 }
 
+#if IR_DEBUG
+// ---------------------------------------------------------------------------
+// [P16b] Panasonic: лише лог (лише задача приймання)
+// ---------------------------------------------------------------------------
+// На один елемент більше за кадр: так задовгий кадр відрізняється від повного (BadLength).
+constexpr size_t kPanIntervalsMax = ir_panasonic_cfg::kFrameIntervals + 1;
+uint16_t gPanIntervals[kPanIntervalsMax];  // статичний буфер, не на стеку задачі
+
+// Символи RMT -> mark, space, … (сусідні однакові рівні зливаються). 0 — кадр не починається з mark.
+size_t toIntervals(const rmt_symbol_word_t* sym, size_t numSym) {
+    size_t n = 0;
+    uint8_t lastLevel = ir_cfg::kMarkLevel;
+    for (size_t i = 0; i < numSym; ++i) {
+        for (int h = 0; h < 2; ++h) {
+            const uint8_t level = h ? sym[i].level1 : sym[i].level0;
+            const uint32_t dur = h ? sym[i].duration1 : sym[i].duration0;
+            if (dur == 0) return n;  // маркер кінця
+            if (n == 0 && level != ir_cfg::kMarkLevel) return 0;
+            if (n > 0 && level == lastLevel) {
+                const uint32_t sum = gPanIntervals[n - 1] + dur;
+                gPanIntervals[n - 1] = static_cast<uint16_t>(sum > UINT16_MAX ? UINT16_MAX : sum);
+            } else {
+                if (n >= kPanIntervalsMax) return n;
+                gPanIntervals[n++] = static_cast<uint16_t>(dur);
+                lastLevel = level;
+            }
+        }
+    }
+    return n;
+}
+#endif  // IR_DEBUG
+
 // ---------------------------------------------------------------------------
 // RMT
 // ---------------------------------------------------------------------------
@@ -612,6 +649,9 @@ bool armReceive() {
 
 void irTask(void*) {
     Tracker tracker = {};
+#if IR_DEBUG
+    ir_repeat::Tracker panTracker;  // [P16b]
+#endif
     bool armed = armReceive();
     rmt_rx_done_event_data_t ev;
 
@@ -623,14 +663,33 @@ void irTask(void*) {
             // [P16a] Копія кадру ДО decodeFrame й повторного армування (буфер RMT потім переписується).
             ir_raw_dump::capture(ev.received_symbols, ev.num_symbols, static_cast<int64_t>(gDoneUs));
 #endif
+#if IR_DEBUG
+            ir_panasonic::Frame pan;  // [P16b]
+            ir_repeat::Event panEvent = ir_repeat::Event::Ignore;
+#endif
             IrRc5Frame frame;
             if (decodeFrame(ev.received_symbols, ev.num_symbols, frame)) {
                 frame.timestampMs = millis();
                 handleFrame(frame, tracker);
             } else {
-                gErrors = gErrors + 1; 
+                gErrors = gErrors + 1;
+#if IR_DEBUG
+                // [P16b] Не RC5: пробуємо Panasonic ДО повторного армування (буфер RMT ще цілий).
+                const size_t n = toIntervals(ev.received_symbols, ev.num_symbols);
+                if (ir_panasonic::decode(gPanIntervals, n, pan) == ir_panasonic::Status::Ok) {
+                    panEvent = panTracker.feed(pan.code48, millis());
+                }
+#endif
             }
             armed = armReceive();  // буфер вільний лише після обробки
+#if IR_DEBUG
+            // [P16b] Друк після повторного армування. Ignore — без рядка.
+            if (panEvent != ir_repeat::Event::Ignore) {
+                IR_LOG("[IR] PAN code=0x%04lX%08lX cmd=0x%02X %s\n", static_cast<unsigned long>(pan.code48 >> 32),
+                       static_cast<unsigned long>(pan.code48 & 0xFFFFFFFFu), static_cast<unsigned>(pan.cmd),
+                       panEvent == ir_repeat::Event::Press ? "press" : "repeat");
+            }
+#endif
 #if IR_RAW_DUMP
             // [P16a] Друк після повторного армування: блокування на Serial не гасить наступний кадр.
             ir_raw_dump::print();
@@ -890,3 +949,4 @@ bool IrRc5::importJson(const JsonDocument& doc) {
     gMapCount = count;
     return saveLocked();
 }
+

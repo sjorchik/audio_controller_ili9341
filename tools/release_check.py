@@ -22,13 +22,14 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (а) Налагоджувальні / тестові макроси: усе, що схоже за іменем, має бути 0.
-DEBUG_NAME = re.compile(r"(_(DEBUG|TEST|TRACE|PERF|DIAG|DEMO|CORS|CROSSCHECK)(_|$))|(_LOG_LIBRARY$)")
+DEBUG_NAME = re.compile(r"(_(DEBUG|TEST|TRACE|PERF|DIAG|DEMO|CORS|CROSSCHECK|DUMP)(_|$))|(_LOG_LIBRARY$)")
 # Числовий рівень логу Arduino (не прапорець 0/1): не перевіряється, лише повідомляється.
 DEBUG_INFO_ONLY = ("CORE_DEBUG_LEVEL",)
 # Ці макроси мають існувати (щоб перейменування не "сховало" прапорець від перевірки).
 REQUIRED_MACROS = (
     "EQ_DEBUG", "WEB_TRACE", "WEB_SERVER_DEBUG", "XSMT_TRACE", "LINE_PATH_TEST", "LINE_PATH_DIAG",
     "WEATHER_TEST", "TIME_TEST", "MEDIA_LINK_TEST", "MEDIA_LINK_DEBUG", "PLAYER_DEBUG", "AMP_DEBUG",
+    "IR_RAW_DUMP", "RADIO_HEAP_DIAG",
 )
 
 # (б) Релізні константи: (файл, ім'я, очікуване значення).
@@ -305,3 +306,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
