@@ -11,8 +11,14 @@
 #include "freertos/task.h"
 
 #include "config/ir_config.h"
+#include "config/ir_raw_dump_config.h"  // [P16a]
 #include "config/pins.h"
 #include "core/events.h"
+#include "input/ir_raw_dump.h"  // [P16a] (порожній при IR_RAW_DUMP = 0)
+
+#if IR_RAW_DUMP
+#include "esp_timer.h"  // [P16a] мітка часу завершення прийому
+#endif
 
 #if IR_DEBUG
 #define IR_LOG(...) Serial.printf(__VA_ARGS__)
@@ -126,11 +132,23 @@ struct MapEntry {
     uint8_t cmd;
 };
 
+// [P16a] Розмір буфера прийому й поріг «кінець кадру». При IR_RAW_DUMP = 0 значення ТІ САМІ, що були
+// (ir_cfg::kRmtRxBufSymbols, ir_cfg::kRmtIdleThresholdUs): поведінка RC5 не змінюється. При 1 межі
+// розширені: лідер NEC (mark 9 мс) довший за RC5-поріг 4 мс і розірвав би кадр.
+#if IR_RAW_DUMP
+constexpr size_t kRxBufSymbols = ir_raw_dump_cfg::kMaxPairs;
+constexpr uint32_t kRxIdleThresholdUs = ir_raw_dump_cfg::kIdleThresholdUs;
+volatile int64_t gDoneUs = 0;  // esp_timer_get_time() із колбека RMT; читає лише задача приймання
+#else
+constexpr size_t kRxBufSymbols = ir_cfg::kRmtRxBufSymbols;
+constexpr uint32_t kRxIdleThresholdUs = ir_cfg::kRmtIdleThresholdUs;
+#endif
+
 SemaphoreHandle_t gMutex = nullptr;  // захищає gMap* та gLearn*
 QueueHandle_t gRxQueue = nullptr;
 rmt_channel_handle_t gRxChan = nullptr;
 rmt_receive_config_t gRxCfg = {};
-rmt_symbol_word_t gRxBuf[ir_cfg::kRmtRxBufSymbols];
+rmt_symbol_word_t gRxBuf[kRxBufSymbols];
 TaskHandle_t gTask = nullptr;
 bool gStarted = false;
 
@@ -580,6 +598,9 @@ void handleFrame(const IrRc5Frame& f, Tracker& t) {
 // RMT
 // ---------------------------------------------------------------------------
 bool IRAM_ATTR onRxDone(rmt_channel_handle_t, const rmt_rx_done_event_data_t* edata, void* ctx) {
+#if IR_RAW_DUMP
+    gDoneUs = esp_timer_get_time();  // [P16a] момент завершення прийому (кінець кадру + поріг idle)
+#endif
     BaseType_t woken = pdFALSE;
     xQueueSendFromISR(static_cast<QueueHandle_t>(ctx), edata, &woken);
     return woken == pdTRUE;
@@ -598,6 +619,10 @@ void irTask(void*) {
         if (!armed) armed = armReceive();
 
         if (xQueueReceive(gRxQueue, &ev, pdMS_TO_TICKS(ir_cfg::kTaskTickMs)) == pdTRUE) {
+#if IR_RAW_DUMP
+            // [P16a] Копія кадру ДО decodeFrame й повторного армування (буфер RMT потім переписується).
+            ir_raw_dump::capture(ev.received_symbols, ev.num_symbols, static_cast<int64_t>(gDoneUs));
+#endif
             IrRc5Frame frame;
             if (decodeFrame(ev.received_symbols, ev.num_symbols, frame)) {
                 frame.timestampMs = millis();
@@ -606,6 +631,10 @@ void irTask(void*) {
                 gErrors = gErrors + 1; 
             }
             armed = armReceive();  // буфер вільний лише після обробки
+#if IR_RAW_DUMP
+            // [P16a] Друк після повторного армування: блокування на Serial не гасить наступний кадр.
+            ir_raw_dump::print();
+#endif
         }
         learnTick(millis());
     }
@@ -660,7 +689,7 @@ bool IrRc5::begin() {
 
     gRxCfg = {};
     gRxCfg.signal_range_min_ns = ir_cfg::kRmtMinSignalNs;
-    gRxCfg.signal_range_max_ns = ir_cfg::kRmtIdleThresholdUs * 1000u;
+    gRxCfg.signal_range_max_ns = kRxIdleThresholdUs * 1000u;  // [P16a] див. kRxIdleThresholdUs
 
     if (xTaskCreatePinnedToCore(irTask, "ir_rc5", ir_cfg::kTaskStackBytes, nullptr, ir_cfg::kTaskPriority, &gTask,
                                 ir_cfg::kTaskCore) != pdPASS) {
