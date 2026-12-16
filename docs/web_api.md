@@ -14,6 +14,7 @@ E1–E4: еквалайзер — діапазон ±18 дБ на смугу, 10
 **P4a: media-плеєр (вхід Player: SD / USB / Bluetooth) — `GET /api/player` і `POST /api/player/{cmd,source,shuffle,repeat}` (§18).**
 **P8a: список файлів SD / USB — `GET /api/player/list`, `GET /api/player/folders`, `POST /api/player/playfile` (§20); у `GET /api/player` нове поле `cur` (§18.1). Пристрій вимагає media-модуль з протоколом UART v5 (прошивка ≥ 1.1.0); зі старішим модулем `link` = `incompatible`** (на момент P8a; чинна вимога — у рядку P8f-b нижче).
 **P8f-b: пристрій тепер вимагає протокол UART v6 (прошивка модуля ≥ 1.2.0; v5 більше не підтримується — модуль 1.1.x дає `link` = `incompatible`); `GET /api/player/folders` віддає глибину `d` у кожному записі (§20.2). Інші ендпоінти й поля не змінилися.**
+**P16c: мапа IR підтримує два протоколи — RC5 / RC5X і Panasonic (Kaseikyo, 48 біт): нові поля `proto` / `code` у `GET /api/ir/actions`, `GET /api/ir/map` і `POST /api/ir/map/import`; відсутнє `proto` = RC5; формат мапи в NVS має версію 2 (§6). Маршрути, статуси навчання, коди й назви помилок не змінилися.**
 
 ## 1. Загальні правила
 
@@ -386,6 +387,9 @@ index_out_of_range | unknown_field` (з `field`).
 
 ## 6. Пульт IR (`/api/ir*`)
 
+Мапа IR підтримує два протоколи: RC5 / RC5X і Panasonic (Kaseikyo, 48 біт). Маршрути, статуси навчання, коди й назви
+помилок не змінились.
+
 Імена дій — рядки на кшталт `VOL_UP`, `MUTE`; авторитетний перелік навчальних дій — `GET /api/ir/actions`
 (з Prompt 22 `OK` і `BACK` навчаються й входять до цього переліку; дії енкодера `ENC_*` не навчаються —
 їх у переліку немає).
@@ -404,13 +408,28 @@ index_out_of_range | unknown_field` (з `field`).
 
 `addr`/`cmd` лише коли `learned:true`.
 
+Дія, привʼязана до коду Panasonic, віддається без полів `addr` / `cmd`; натомість є `proto` і `code`:
+
+```json
+{"action": "POWER", "learned": true, "proto": "panasonic", "code": "0xBD3D00802002"}
+```
+
 ### 6.2. `GET /api/ir/map`
 
 Мапа кодів у форматі імпорту/експорту:
 
 ```json
-[{"action": "VOL_UP", "addr": 0, "cmd": 16, "rc5x": false}]
+[
+  {"action": "VOL_UP", "addr": 0, "cmd": 16, "rc5x": false},
+  {"action": "POWER", "proto": "panasonic", "code": "0xBD3D00802002"}
+]
 ```
+
+Масив записів двох видів: RC5 (`addr`, `cmd`, `rc5x`) і Panasonic (`proto`, `code`).
+
+- `proto`: відсутнє, `null` або `"rc5"` означає RC5 (старі файли імпортуються); `"panasonic"` означає Kaseikyo.
+- `code`: рівно `0x` і 12 hex-цифр (регістр довільний); це 6 байтів кадру, перший прийнятий байт молодший.
+  Контрольна сума `b5 == b2 ^ b3 ^ b4` обовʼязкова.
 
 Експорт = збереження відповіді цього запиту у файл.
 
@@ -418,6 +437,9 @@ index_out_of_range | unknown_field` (з `field`).
 
 Тіло — масив у форматі 6.2 (≤ 8192 байт). **Замінює** мапу цілком, атомарно. `200 {"ok":true,"count":N}`;
 `400 import_failed` (+`mapSize`) | `invalid_json` | `no_body`; `409 learning_active`; `413 body_too_large`.
+
+Невідомий `proto`, неправильний `code` або дубль коду: імпорт відхиляється цілком (`import_failed`), мапа не змінюється.
+Однакові числа в різних протоколах не є дублем.
 
 ### 6.4. `DELETE /api/ir/map/{ACTION}`
 
@@ -444,6 +466,8 @@ index_out_of_range | unknown_field` (з `field`).
 
 > Дії `BASS_*`, `TREBLE_*`, `GAIN_*` зарезервовані й **не навчаються** (їх немає в `GET /api/ir/actions`;
 > `POST /api/ir/learn` з таким іменем → `400 not_learnable`). Дії `BALANCE_UP` / `BALANCE_DOWN` працюють (±1 дБ балансу).
+
+> NVS: формат мапи IR має версію 2. Blob версії 1 вважається відсутнім (рядок у Serial, без міграції).
 
 ---
 
