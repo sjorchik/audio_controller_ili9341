@@ -11,10 +11,12 @@
 #include "freertos/task.h"
 
 #include "config/ir_config.h"
+#include "config/ir_map_config.h"  // [P16c]
 #include "config/ir_panasonic_config.h"  // [P16b]
 #include "config/ir_raw_dump_config.h"  // [P16a]
 #include "config/pins.h"
 #include "core/events.h"
+#include "core/ir_map_codec.h"      // [P16c]
 #include "core/ir_panasonic.h"       // [P16b]
 #include "core/ir_repeat_tracker.h"  // [P16b]
 #include "input/ir_raw_dump.h"  // [P16a] (порожній при IR_RAW_DUMP = 0)
@@ -40,9 +42,6 @@ constexpr uint8_t kRc5xCmdBit    = 0x40;            // 7-й біт команд�
 
 // Усі дії до останньої (GAIN_DOWN, Prompt 7) включно: BASS_UP..GAIN_DOWN ідуть у enum Action одразу після DIGIT_9.
 constexpr uint8_t kActionCount = static_cast<uint8_t>(Action::GAIN_DOWN) + 1;
-
-constexpr size_t kEntryBytes   = 3;  // action, addr, cmd
-constexpr size_t kBlobMaxBytes = 2 + ir_cfg::kMaxMapEntries * kEntryBytes + 4;
 
 // ---------------------------------------------------------------------------
 // Імена дій для JSON
@@ -129,11 +128,7 @@ bool isRepeatable(Action a) {
 // ---------------------------------------------------------------------------
 // Стан модуля
 // ---------------------------------------------------------------------------
-struct MapEntry {
-    uint8_t action;
-    uint8_t addr;
-    uint8_t cmd;
-};
+using MapEntry = ir_map::Entry;  // [P16c] action + код із протоколом
 
 // [P16a] / [P16b] Розмір буфера прийому й поріг «кінець кадру». При IR_RAW_DUMP = 0 — значення з
 // ir_panasonic_cfg (кадр Panasonic: 50 символів, лідер 3,5 мс); RC5 коротший за обидві межі, а пауза між
@@ -166,8 +161,7 @@ uint8_t gMapCount = 0;
 IrRc5::LearnStatus gLearnStatus = IrRc5::LearnStatus::Idle;
 Action gLearnAction = Action::POWER;
 bool gHaveCand = false;
-uint8_t gCandAddr = 0;
-uint8_t gCandCmd = 0;
+ir_map::Code gCandCode = {};
 bool gHaveConflict = false;
 Action gConflictAction = Action::POWER;
 uint32_t gLearnDeadline = 0;
@@ -186,11 +180,8 @@ bool expired(uint32_t now, uint32_t deadline) {
 // ---------------------------------------------------------------------------
 // Мапа (усі функції *Locked викликати під мʼютексом)
 // ---------------------------------------------------------------------------
-int findCode(uint8_t addr, uint8_t cmd) {
-    for (uint8_t i = 0; i < gMapCount; ++i) {
-        if (gMap[i].addr == addr && gMap[i].cmd == cmd) return i;
-    }
-    return -1;
+int findCode(const ir_map::Code& code) {
+    return ir_map::findCode(gMap, gMapCount, code);
 }
 
 int findAction(uint8_t action) {
@@ -216,38 +207,22 @@ size_t removeAllOfAction(uint8_t action) {
     return removed;
 }
 
-bool addEntry(uint8_t action, uint8_t addr, uint8_t cmd) {
+bool addEntry(uint8_t action, const ir_map::Code& code) {
     if (gMapCount >= ir_cfg::kMaxMapEntries) return false;
-    gMap[gMapCount++] = {action, addr, cmd};
+    gMap[gMapCount++] = {action, code};
     return true;
 }
 
 // ---------------------------------------------------------------------------
-// NVS: blob = [version][count][count × (action, addr, cmd)][crc32 LE]
+// NVS: формат blob — core/ir_map_codec.h
 // ---------------------------------------------------------------------------
-uint32_t crc32(const uint8_t* data, size_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= data[i];
-        for (int b = 0; b < 8; ++b) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
-}
-
 bool saveLocked() {
-    uint8_t buf[kBlobMaxBytes];
-    size_t n = 0;
-    buf[n++] = ir_cfg::kMapFormatVersion;
-    buf[n++] = gMapCount;
-    for (uint8_t i = 0; i < gMapCount; ++i) {
-        buf[n++] = gMap[i].action;
-        buf[n++] = gMap[i].addr;
-        buf[n++] = gMap[i].cmd;
+    uint8_t buf[ir_map_cfg::kBlobMaxBytes];
+    const size_t n = ir_map::encode(gMap, gMapCount, buf, sizeof(buf));
+    if (n == 0) {
+        Serial.println("[IR] WARN: map encode failed, map not saved");
+        return false;
     }
-    const uint32_t crc = crc32(buf, n);
-    for (int i = 0; i < 4; ++i) buf[n++] = static_cast<uint8_t>((crc >> (8 * i)) & 0xFF);
 
     Preferences prefs;
     if (!prefs.begin(ir_cfg::kNvsNamespace, false)) {
@@ -264,33 +239,8 @@ bool saveLocked() {
     return true;
 }
 
-// Розбирає blob у out/count. Повертає nullptr при успіху, інакше причину.
-const char* parseBlob(const uint8_t* buf, size_t len, MapEntry* out, uint8_t& count) {
-    if (len < 6) return "blob too short";
-    if (buf[0] != ir_cfg::kMapFormatVersion) return "format version mismatch";
-    const uint8_t n = buf[1];
-    if (n > ir_cfg::kMaxMapEntries) return "too many entries";
-    if (len != 2 + static_cast<size_t>(n) * kEntryBytes + 4) return "bad length";
-
-    const size_t body = len - 4;
-    uint32_t stored = 0;
-    for (int i = 0; i < 4; ++i) stored |= static_cast<uint32_t>(buf[body + i]) << (8 * i);
-    if (stored != crc32(buf, body)) return "CRC mismatch";
-
-    for (uint8_t i = 0; i < n; ++i) {
-        const uint8_t* e = &buf[2 + i * kEntryBytes];
-        if (e[0] >= kActionCount || e[1] > 31 || e[2] > 127) return "invalid entry";
-        for (uint8_t j = 0; j < i; ++j) {
-            if (out[j].addr == e[1] && out[j].cmd == e[2]) return "duplicate code";
-        }
-        out[i] = {e[0], e[1], e[2]};
-    }
-    count = n;
-    return nullptr;
-}
-
 bool loadLocked() {
-    uint8_t buf[kBlobMaxBytes];
+    uint8_t buf[ir_map_cfg::kBlobMaxBytes];
     size_t len = 0;
     {
         Preferences prefs;
@@ -317,7 +267,7 @@ bool loadLocked() {
 
     MapEntry tmp[ir_cfg::kMaxMapEntries];
     uint8_t count = 0;
-    const char* err = parseBlob(buf, len, tmp, count);
+    const char* err = ir_map::decode(buf, len, kActionCount, tmp, count);
     if (err != nullptr) {
         Serial.printf("[IR] WARN: stored map rejected (%s), map empty\n", err);
         gMapCount = 0;
@@ -495,10 +445,10 @@ bool learnActiveLocked() {
 // видаляються, новий додається, мапа зберігається.
 void applyLearnLocked() {
     const uint8_t target = static_cast<uint8_t>(gLearnAction);
-    const int clash = findCode(gCandAddr, gCandCmd);
+    const int clash = findCode(gCandCode);
     if (clash >= 0) removeIndex(clash);
     removeAllOfAction(target);
-    if (!addEntry(target, gCandAddr, gCandCmd)) {  // недосяжно: beginLearn це перевіряє
+    if (!addEntry(target, gCandCode)) {  // недосяжно: beginLearn це перевіряє
         Serial.println("[IR] WARN: map full, learn aborted");
         gLearnStatus = IrRc5::LearnStatus::Idle;
         gHaveCand = false;
@@ -508,44 +458,37 @@ void applyLearnLocked() {
     saveLocked();
     gLearnStatus = IrRc5::LearnStatus::Success;
     gHaveConflict = false;
-    IR_LOG("[IR] learn: OK %s -> addr=%u cmd=%u\n", nameOf(target), static_cast<unsigned>(gCandAddr),
-           static_cast<unsigned>(gCandCmd));
+    IR_LOG("[IR] learn: OK %s -> %s\n", nameOf(target), ir_map::describe(gCandCode).s);
 }
 
-void learnFrameLocked(const IrRc5Frame& f, bool isNew) {
-    if (!isNew) return;  // утримання не рахуємо як натискання
-
+// Нове натискання під час навчання (спільне для обох протоколів).
+void learnPressLocked(const ir_map::Code& code, uint32_t nowMs) {
     switch (gLearnStatus) {
         case IrRc5::LearnStatus::Waiting:
-            gCandAddr = f.addr;
-            gCandCmd = f.cmd;
+            gCandCode = code;
             gHaveCand = true;
             gLearnStatus = IrRc5::LearnStatus::Confirm;
-            gLearnDeadline = f.timestampMs + ir_cfg::kLearnTimeoutMs;
-            IR_LOG("[IR] learn: candidate addr=%u cmd=%u, press again to confirm\n",
-                   static_cast<unsigned>(f.addr), static_cast<unsigned>(f.cmd));
+            gLearnDeadline = nowMs + ir_cfg::kLearnTimeoutMs;
+            IR_LOG("[IR] learn: candidate %s, press again to confirm\n", ir_map::describe(code).s);
             break;
 
         case IrRc5::LearnStatus::Confirm:
-            if (f.addr == gCandAddr && f.cmd == gCandCmd) {
-                const int clash = findCode(gCandAddr, gCandCmd);
+            if (code == gCandCode) {
+                const int clash = findCode(gCandCode);
                 if (clash >= 0 && gMap[clash].action != static_cast<uint8_t>(gLearnAction)) {
                     gConflictAction = static_cast<Action>(gMap[clash].action);
                     gHaveConflict = true;
                     gLearnStatus = IrRc5::LearnStatus::Conflict;
-                    gLearnDeadline = f.timestampMs + ir_cfg::kLearnConflictTimeoutMs;
-                    IR_LOG("[IR] learn: CONFLICT addr=%u cmd=%u already bound to %s\n",
-                           static_cast<unsigned>(gCandAddr), static_cast<unsigned>(gCandCmd),
+                    gLearnDeadline = nowMs + ir_cfg::kLearnConflictTimeoutMs;
+                    IR_LOG("[IR] learn: CONFLICT %s already bound to %s\n", ir_map::describe(gCandCode).s,
                            nameOf(gMap[clash].action));
                 } else {
                     applyLearnLocked();
                 }
             } else {  // інший код: вважаємо новим кандидатом
-                gCandAddr = f.addr;
-                gCandCmd = f.cmd;
-                gLearnDeadline = f.timestampMs + ir_cfg::kLearnTimeoutMs;
-                IR_LOG("[IR] learn: code changed, new candidate addr=%u cmd=%u\n",
-                       static_cast<unsigned>(f.addr), static_cast<unsigned>(f.cmd));
+                gCandCode = code;
+                gLearnDeadline = nowMs + ir_cfg::kLearnTimeoutMs;
+                IR_LOG("[IR] learn: code changed, new candidate %s\n", ir_map::describe(code).s);
             }
             break;
 
@@ -578,12 +521,12 @@ void handleFrame(const IrRc5Frame& f, Tracker& t) {
     {
         Lock lock;
         if (learnActiveLocked()) {  // під час навчання Action-події не генеруємо
-            learnFrameLocked(f, isNew);
+            if (isNew) learnPressLocked(ir_map::Code::rc5(f.addr, f.cmd), f.timestampMs);  // утримання не рахуємо
             t.consumed = true;
             return;
         }
         if (t.consumed) return;  // хвіст натискання, використаного навчанням
-        const int idx = findCode(f.addr, f.cmd);
+        const int idx = findCode(ir_map::Code::rc5(f.addr, f.cmd));
         if (idx >= 0) {
             actRaw = gMap[idx].action;
             known = true;
@@ -599,9 +542,39 @@ void handleFrame(const IrRc5Frame& f, Tracker& t) {
     }
 }
 
-#if IR_DEBUG
 // ---------------------------------------------------------------------------
-// [P16b] Panasonic: лише лог (лише задача приймання)
+// [P16c] Panasonic: навчання й дії (лише задача приймання)
+// ---------------------------------------------------------------------------
+// consumed: натискання використане навчанням — решту його кадрів ігнорувати.
+void handlePanasonic(uint64_t code48, ir_repeat::Event event, bool& consumed, uint32_t nowMs) {
+    const bool isNew = (event == ir_repeat::Event::Press);
+    if (isNew) consumed = false;
+
+    const ir_map::Code code = ir_map::Code::panasonic(code48);
+    uint8_t actRaw = 0;
+    {
+        Lock lock;
+        if (learnActiveLocked()) {  // під час навчання Action-події не генеруємо
+            if (isNew) learnPressLocked(code, nowMs);
+            consumed = true;
+            return;
+        }
+        if (consumed || event == ir_repeat::Event::Ignore) return;
+        const int idx = findCode(code);
+        if (idx < 0) return;
+        actRaw = gMap[idx].action;
+    }
+
+    const Action act = static_cast<Action>(actRaw);
+    if (isNew) {
+        postAction(act, false);
+    } else if (isRepeatable(act)) {  // поріг утримання вже врахував ir_repeat::Tracker
+        postAction(act, true);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Panasonic: інтервали з символів RMT (лише задача приймання)
 // ---------------------------------------------------------------------------
 // На один елемент більше за кадр: так задовгий кадр відрізняється від повного (BadLength).
 constexpr size_t kPanIntervalsMax = ir_panasonic_cfg::kFrameIntervals + 1;
@@ -629,7 +602,6 @@ size_t toIntervals(const rmt_symbol_word_t* sym, size_t numSym) {
     }
     return n;
 }
-#endif  // IR_DEBUG
 
 // ---------------------------------------------------------------------------
 // RMT
@@ -649,9 +621,8 @@ bool armReceive() {
 
 void irTask(void*) {
     Tracker tracker = {};
-#if IR_DEBUG
     ir_repeat::Tracker panTracker;  // [P16b]
-#endif
+    bool panConsumed = false;       // [P16c]
     bool armed = armReceive();
     rmt_rx_done_event_data_t ev;
 
@@ -663,33 +634,34 @@ void irTask(void*) {
             // [P16a] Копія кадру ДО decodeFrame й повторного армування (буфер RMT потім переписується).
             ir_raw_dump::capture(ev.received_symbols, ev.num_symbols, static_cast<int64_t>(gDoneUs));
 #endif
-#if IR_DEBUG
             ir_panasonic::Frame pan;  // [P16b]
             ir_repeat::Event panEvent = ir_repeat::Event::Ignore;
-#endif
+            bool isPan = false;
+            uint32_t panMs = 0;
             IrRc5Frame frame;
             if (decodeFrame(ev.received_symbols, ev.num_symbols, frame)) {
                 frame.timestampMs = millis();
                 handleFrame(frame, tracker);
             } else {
-                gErrors = gErrors + 1;
-#if IR_DEBUG
-                // [P16b] Не RC5: пробуємо Panasonic ДО повторного армування (буфер RMT ще цілий).
+                // Не RC5: пробуємо Panasonic ДО повторного армування (буфер RMT ще цілий).
                 const size_t n = toIntervals(ev.received_symbols, ev.num_symbols);
                 if (ir_panasonic::decode(gPanIntervals, n, pan) == ir_panasonic::Status::Ok) {
-                    panEvent = panTracker.feed(pan.code48, millis());
+                    isPan = true;
+                    panMs = millis();
+                    panEvent = panTracker.feed(pan.code48, panMs);
+                } else {
+                    gErrors = gErrors + 1;
                 }
-#endif
             }
             armed = armReceive();  // буфер вільний лише після обробки
-#if IR_DEBUG
-            // [P16b] Друк після повторного армування. Ignore — без рядка.
-            if (panEvent != ir_repeat::Event::Ignore) {
-                IR_LOG("[IR] PAN code=0x%04lX%08lX cmd=0x%02X %s\n", static_cast<unsigned long>(pan.code48 >> 32),
-                       static_cast<unsigned long>(pan.code48 & 0xFFFFFFFFu), static_cast<unsigned>(pan.cmd),
-                       panEvent == ir_repeat::Event::Press ? "press" : "repeat");
+            // Після повторного армування: лог і дії (запис мапи в NVS не гасить наступний кадр).
+            if (isPan) {
+                if (panEvent != ir_repeat::Event::Ignore) {
+                    IR_LOG("[IR] PAN code=%s cmd=0x%02X %s\n", ir_map::formatPanasonic(ir_map::Code::panasonic(pan.code48)).s,
+                           static_cast<unsigned>(pan.cmd), panEvent == ir_repeat::Event::Press ? "press" : "repeat");
+                }
+                handlePanasonic(pan.code48, panEvent, panConsumed, panMs);
             }
-#endif
 #if IR_RAW_DUMP
             // [P16a] Друк після повторного армування: блокування на Serial не гасить наступний кадр.
             ir_raw_dump::print();
@@ -804,19 +776,26 @@ bool IrRc5::removeAction(Action action) {
 bool IrRc5::lookup(uint8_t addr, uint8_t cmd, Action& out) {
     if (gMutex == nullptr) return false;
     Lock lock;
-    const int idx = findCode(addr, cmd);
+    const int idx = findCode(ir_map::Code::rc5(addr, cmd));
     if (idx < 0) return false;
     out = static_cast<Action>(gMap[idx].action);
     return true;
 }
 
 bool IrRc5::codeFor(Action action, uint8_t& addr, uint8_t& cmd) {
+    ir_map::Code code;
+    if (!codeFor(action, code) || code.proto != ir_map::Protocol::Rc5) return false;
+    addr = code.addr();
+    cmd = code.cmd();
+    return true;
+}
+
+bool IrRc5::codeFor(Action action, ir_map::Code& code) {
     if (gMutex == nullptr) return false;
     Lock lock;
     const int idx = findAction(static_cast<uint8_t>(action));
     if (idx < 0) return false;
-    addr = gMap[idx].addr;
-    cmd = gMap[idx].cmd;
+    code = gMap[idx].code;
     return true;
 }
 
@@ -883,9 +862,9 @@ Action IrRc5::learnTarget() {
 bool IrRc5::learnCandidate(uint8_t& addr, uint8_t& cmd) {
     if (gMutex == nullptr) return false;
     Lock lock;
-    if (!gHaveCand) return false;
-    addr = gCandAddr;
-    cmd = gCandCmd;
+    if (!gHaveCand || gCandCode.proto != ir_map::Protocol::Rc5) return false;
+    addr = gCandCode.addr();
+    cmd = gCandCode.cmd();
     return true;
 }
 
@@ -906,9 +885,16 @@ bool IrRc5::exportJson(JsonDocument& doc) {
     for (uint8_t i = 0; i < gMapCount; ++i) {
         JsonObject o = arr.add<JsonObject>();
         o["action"] = nameOf(gMap[i].action);
-        o["addr"] = gMap[i].addr;
-        o["cmd"] = gMap[i].cmd;
-        o["rc5x"] = gMap[i].cmd >= kRc5xCmdBit;
+        const ir_map::Code& code = gMap[i].code;
+        if (code.proto == ir_map::Protocol::Panasonic) {
+            ir_map::Text text = ir_map::formatPanasonic(code);
+            o["proto"] = "panasonic";
+            o["code"] = text.s;  // char[] — ArduinoJson копіює
+        } else {  // RC5: формат без "proto", як раніше
+            o["addr"] = code.addr();
+            o["cmd"] = code.cmd();
+            o["rc5x"] = code.cmd() >= kRc5xCmdBit;
+        }
     }
     return !doc.overflowed();
 }
@@ -928,19 +914,28 @@ bool IrRc5::importJson(const JsonDocument& doc) {
 
         uint8_t action = 0;
         if (!actionFromName(o["action"].as<const char*>(), action)) return false;
-        if (!o["addr"].is<int>() || !o["cmd"].is<int>()) return false;
-        const int addr = o["addr"].as<int>();
-        const int cmd = o["cmd"].as<int>();
-        if (addr < 0 || addr > 31 || cmd < 0 || cmd > 127) return false;
+        ir_map::Code code;
+        const JsonVariantConst proto = o["proto"];
+        const char* protoName = proto.isNull() ? "rc5" : proto.as<const char*>();
+        if (protoName == nullptr) return false;
+        if (strcmp(protoName, "panasonic") == 0) {
+            if (!ir_map::parsePanasonic(o["code"].as<const char*>(), code)) return false;
+        } else if (strcmp(protoName, "rc5") == 0) {
+            if (!o["addr"].is<int>() || !o["cmd"].is<int>()) return false;
+            const int addr = o["addr"].as<int>();
+            const int cmd = o["cmd"].as<int>();
+            if (addr < 0 || addr > 31 || cmd < 0 || cmd > 127) return false;
 
-        if (!o["rc5x"].isNull()) {  // необовʼязкове поле, але має бути узгоджене з cmd
-            if (!o["rc5x"].is<bool>()) return false;
-            if (o["rc5x"].as<bool>() != (cmd >= kRc5xCmdBit)) return false;
+            if (!o["rc5x"].isNull()) {  // необовʼязкове поле, але має бути узгоджене з cmd
+                if (!o["rc5x"].is<bool>()) return false;
+                if (o["rc5x"].as<bool>() != (cmd >= kRc5xCmdBit)) return false;
+            }
+            code = ir_map::Code::rc5(static_cast<uint8_t>(addr), static_cast<uint8_t>(cmd));
+        } else {
+            return false;  // невідомий протокол
         }
-        for (uint8_t j = 0; j < count; ++j) {
-            if (tmp[j].addr == addr && tmp[j].cmd == cmd) return false;  // дубль коду
-        }
-        tmp[count++] = {action, static_cast<uint8_t>(addr), static_cast<uint8_t>(cmd)};
+        if (ir_map::findCode(tmp, count, code) >= 0) return false;  // дубль коду
+        tmp[count++] = {action, code};
     }
 
     Lock lock;
@@ -949,4 +944,3 @@ bool IrRc5::importJson(const JsonDocument& doc) {
     gMapCount = count;
     return saveLocked();
 }
-

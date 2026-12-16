@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/events.h"
+#include "core/ir_map_codec.h"  // [P16c]
 
 // Результат декодування одного кадру RC5/RC5X.
 struct IrRc5Frame {
@@ -16,6 +17,7 @@ struct IrRc5Frame {
     uint32_t timestampMs;  // millis() на момент обробки кадру
 };
 
+// [P16c] Також приймає Panasonic (Kaseikyo 48 біт): спільні мапа, навчання й дії.
 // IR-приймач RC5/RC5X: RMT RX, мапа кодів у NVS, режим навчання.
 // Усі методи, крім begin(), викликати після begin().
 class IrRc5 {
@@ -54,11 +56,14 @@ public:
     // Видаляє всі коди дії й зберігає. true, якщо щось було видалено.
     static bool removeAction(Action action);
 
-    // Дія за кодом (addr, cmd).
+    // Дія за RC5-кодом (addr, cmd).
     static bool lookup(uint8_t addr, uint8_t cmd, Action& out);
 
-    // Перший код, привʼязаний до дії.
+    // Перший код, привʼязаний до дії. false також, якщо це не RC5-код.
     static bool codeFor(Action action, uint8_t& addr, uint8_t& cmd);
+
+    // [P16c] Те саме для будь-якого протоколу.
+    static bool codeFor(Action action, ir_map::Code& code);
 
     // Кількість записів у мапі.
     static size_t mapSize();
@@ -82,7 +87,7 @@ public:
     // Для UI: дія, яку навчають.
     static Action learnTarget();
 
-    // Для UI: кандидат (доступний у Confirm/Conflict).
+    // Для UI: RC5-кандидат (доступний у Confirm/Conflict). false для Panasonic.
     static bool learnCandidate(uint8_t& addr, uint8_t& cmd);
 
     // Для UI: з якою дією конфлікт (доступно лише в Conflict).
@@ -90,7 +95,9 @@ public:
 
     // --- JSON (для майбутнього веб-інтерфейсу) ---
 
-    // Записує мапу як масив: [{"action":"VOL_UP","addr":0,"cmd":16,"rc5x":false}, ...]
+    // Записує мапу як масив: [{"action":"VOL_UP","addr":0,"cmd":16,"rc5x":false},
+    //                          {"action":"POWER","proto":"panasonic","code":"0xBD3D00802002"}, ...]
+    // Відсутнє поле "proto" (або "rc5") = RC5.
     // false — документ переповнено.
     static bool exportJson(JsonDocument& doc);
 

@@ -15,6 +15,7 @@
 // [Prompt 15] ДОДАНО: /api/ir* (список дій, мапа, імпорт/видалення, навчання). Навчання
 // (start/confirm-overwrite/cancel) — лише через AppController; мапу (exportJson/
 // importJson/removeAction/codeFor) читаємо й міняємо напряму, як StationStore.
+// [P16c] /api/ir/actions: для коду Panasonic замість addr/cmd віддаються proto і code.
 // [Prompt 16] ДОДАНО: POST /api/ota (оновлення прошивки сирим тілом .bin). Запис у вільний
 // OTA-розділ веде цей файл (Update.*), а звук/режим — лише через AppController::beginOta()/
 // setOtaProgress()/otaFailed(). Перезапуск після відповіді — окрема одноразова задача.
@@ -46,6 +47,7 @@
 #include <new>
 
 #include "config/defaults.h"
+#include "config/ir_map_config.h"  // [P16c]
 #include "config/web_server_config.h"
 #include "core/action_names.h"   // [Prompt 15]
 #include "core/app_controller.h"
@@ -989,6 +991,10 @@ void handleStationsExport(AsyncWebServerRequest* req) {
 // ---------------------------------------------------------------------------
 constexpr const char* kIrMapPrefix = "/api/ir/map/";
 
+// [P16c] Експорт повної мапи має проходити назад через імпорт.
+static_assert(web_cfg::kIrImportMaxBytes >= ir_map_cfg::kJsonExportMaxBytes,
+              "web_cfg::kIrImportMaxBytes is too small for a full IR map export");
+
 const char* irStatusName(IrLearnStatus s) {
     switch (s) {
         case IrLearnStatus::Idle:     return "Idle";
@@ -1053,6 +1059,7 @@ void fillIrStatus(JsonDocument& doc, const AppStateData& st) {
 }
 
 // GET /api/ir/actions -> [{"action":"VOL_UP","learned":true,"addr":0,"cmd":16},
+//                         {"action":"POWER","learned":true,"proto":"panasonic","code":"0x…"},
 //                         {"action":"MUTE","learned":false}, ...]
 // Лише дії, придатні для навчання (action_names::Info::learnable).
 void handleIrActions(AsyncWebServerRequest* req) {
@@ -1066,13 +1073,17 @@ void handleIrActions(AsyncWebServerRequest* req) {
         if (!info.learnable) continue;
         JsonObject o = arr.add<JsonObject>();
         o["action"] = info.name;
-        uint8_t addr = 0;
-        uint8_t cmd = 0;
-        const bool learned = IrRc5::codeFor(info.action, addr, cmd);
+        ir_map::Code code;
+        const bool learned = IrRc5::codeFor(info.action, code);
         o["learned"] = learned;
-        if (learned) {
-            o["addr"] = addr;
-            o["cmd"] = cmd;
+        if (!learned) continue;
+        if (code.proto == ir_map::Protocol::Panasonic) {
+            ir_map::Text text = ir_map::formatPanasonic(code);
+            o["proto"] = "panasonic";
+            o["code"] = text.s;  // char[] — ArduinoJson копіює
+        } else {
+            o["addr"] = code.addr();
+            o["cmd"] = code.cmd();
         }
     }
     sendJson(req, 200, doc);

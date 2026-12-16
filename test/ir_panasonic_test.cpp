@@ -105,8 +105,14 @@ int main() {
         CHECK(t.feed(a, 1000) == Event::Press);
         CHECK(t.feed(a, 1133) == Event::Ignore);
         CHECK(t.feed(b, 1266) == Event::Press);   // інший код
-        CHECK(t.feed(b, 1467) == Event::Press);   // пауза 201 мс
-        CHECK(t.feed(b, 1667) == Event::Ignore);  // пауза рівно 200 мс
+        CHECK(t.feed(b, 1567) == Event::Press);   // пауза 301 мс
+        CHECK(t.feed(b, 1867) == Event::Ignore);  // пауза рівно 300 мс
+    }
+    {
+        ir_repeat::Tracker t;
+        CHECK(t.feed(a, 1000) == Event::Press);
+        CHECK(t.feed(a, 1266) == Event::Ignore);  // один втрачений кадр
+        CHECK(t.feed(a, 1586) == Event::Press);   // пауза 320 мс
     }
     for (uint32_t start : {0u, 5000u, 0xFFFFFFFFu - 250u}) {  // останнє — переповнення
         ir_repeat::Tracker t;
