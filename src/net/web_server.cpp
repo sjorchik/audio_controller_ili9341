@@ -107,6 +107,7 @@ const char* menuContextName(MenuContext c) {
         case MenuContext::None:        return "None";
         case MenuContext::StationList: return "StationList";
         case MenuContext::EqBalance:   return "EqBalance";
+        case MenuContext::PlayerFileList: return "None";   // [P17b] контракт API не змінено: веб показує загальне «відкрито меню»
     }
     return "None";
 }

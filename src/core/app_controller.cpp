@@ -216,6 +216,8 @@
 #include "config/defaults.h"
 #include "config/eq_screen_config.h"  // [Prompt 49a] таймаут / крок / вибір екрана «EQ + баланс»#include "config/station_list_config.h"   // [L1] station_list_cfg::kTimeoutMs (автозакриття списку станцій)
 #include "config/station_list_config.h"   // [L1] station_list_cfg::kTimeoutMs (автозакриття списку станцій)
+#include "config/file_list_config.h"      // [P17b] file_list_cfg::kTimeoutMs (автозакриття списку файлів Player)
+#include "core/file_list_view.h"           // [P17b] чиста логіка списку файлів (курсор, закриття, repeat)
 
 #include "config/features.h"  // [Prompt 23c]
 #include "config/input_selector_config.h"  // [Prompt 48a] kRelaySettleMs
@@ -320,6 +322,11 @@ int8_t s_vuSens = vu_sens_cfg::kDefaultDb;     // [V1] чутливість VU �
 MenuContext s_menuCtx = MenuContext::None;
 uint16_t s_menuSel = 0;
 uint32_t s_listLastActionMs = 0;  // [L1] момент останньої дії у списку станцій (автозакриття station_list_cfg::kTimeoutMs)
+// [P17b] Список файлів Player (той самий s_menuSel = індекс файла, той самий s_listLastActionMs = таймер автозакриття).
+uint16_t s_flBaseId = 0;            // LISTID, з яким працює список (0 = ще не зафіксовано; див. file_list_view::trackedListId)
+media_proto::Source s_flSource = media_proto::Source::Off;  // джерело модуля, коли список «побачив» лінк Online
+bool s_flLinkSeen = false;          // лінк Online бачили після відкриття (до цього «Немає зв'язку», закриття за лінком вимкнено)
+bool s_flCursorPending = false;     // курсор ще треба поставити на поточний трек, коли список завантажиться
 
 Phase s_phase = Phase::None;
 uint32_t s_phaseStartMs = 0;
@@ -1967,15 +1974,216 @@ void playerCycleSource() {
                media_proto::sourceName(target), ok ? "sent" : "not queued");
 }
 
-// [P17a] Довге OK на Player: «відкрити список файлів». Екрана ще немає (P17b / P17c) — лише лог.
+// --- [P17b] Список файлів Player (Mode::Menu + MenuContext::PlayerFileList) -----------------------------------
+// Плоский список «усі файли» з кешу media_list (його наповнює задача media_link за подією LISTID; веб лише читає той
+// самий кеш, окремого «запуску завантаження» немає — тож екран показує «Завантаження...», доки кеш не ready). Дані
+// читаються лише через MediaLink::listRead (короткий мʼютекс). Логіка курсора / закриття / repeat — core/file_list_view.
+// Екран малює ui/screens з AppState (menuSelection) і напряму з кешу. Режим «за папками», «..», SCOPE — P17c.
+inline bool fileListOpen() {
+    return s_mode == Mode::Menu && s_menuCtx == MenuContext::PlayerFileList;
+}
+
+struct FlSnap {
+    bool ready;
+    uint16_t id;
+    uint16_t count;  // лише коли ready (поки кеш наповнюється, 0)
+};
+
+void flSnapFn(const media_list::MediaListCache& c, void* ctx) {
+    FlSnap* sn = static_cast<FlSnap*>(ctx);
+    sn->ready = c.ready();
+    sn->id = c.id();
+    sn->count = c.ready() ? c.trackCount() : static_cast<uint16_t>(0);
+}
+
+// Знімок кешу (id / ready / кількість). Мʼютекс лінка зайнятий довше kReadLockMs -> «ще немає» (наступний тік повторить).
+FlSnap flSnap() {
+    FlSnap sn = {false, 0, 0};
+    if (!MediaLink::listRead(flSnapFn, &sn)) {
+        sn = {false, 0, 0};
+    }
+    return sn;
+}
+
+void closeFileList(const char* reason) {
+    if (!fileListOpen()) {
+        return;
+    }
+    s_menuCtx = MenuContext::None;
+    s_menuSel = 0;
+    s_mode = (s_input == 0) ? Mode::Radio : Mode::ExternalInput;  // список відкривається лише на Player (s_input != 0)
+    PLAYER_LOG("list close (%s)\n", reason);
+    (void)reason;  // PLAYER_DEBUG = 0: лог вимкнено
+}
+
+// Довге OK на Player (P17a: подія «відкрити список»; P17b: екран). Лише на вході Player, коли пристрій працює.
+// Лінк не Online — список відкривається з написом «Немає зв'язку»; Online, але джерело не SD / USB (BT, off) — не відкриваємо.
 void requestPlayerList() {
-    APP_LOG("player list requested\n");
+    if (s_mode != Mode::ExternalInput || s_input != inputs_cfg::kPlayer || restarting()) {
+        return;
+    }
+    const bool online = MediaLink::linkState() == LinkState::Online;
+    media_proto::Source src = media_proto::Source::Off;
+    MediaState* ms = mediaStateBuf();
+    const bool have = online && ms != nullptr && MediaLink::getState(*ms);
+    if (have) {
+        src = ms->source;
+        if (src != media_proto::Source::Sd && src != media_proto::Source::Usb) {
+            PLAYER_LOG("list not opened: source %s has no files\n", media_proto::sourceName(src));
+            return;
+        }
+    }
+    const FlSnap sn = flSnap();
+    s_flBaseId = sn.id;
+    s_flSource = src;
+    s_flLinkSeen = have;
+    s_menuSel = 0;
+    s_flCursorPending = true;
+    if (sn.ready) {
+        s_menuSel = file_list_view::initialSelection(MediaLink::currentListIndex(), sn.count);  // курсор на поточному треку
+        s_flCursorPending = false;
+    }
+    s_menuCtx = MenuContext::PlayerFileList;
+    s_mode = Mode::Menu;
+    s_listLastActionMs = millis();
+    PLAYER_LOG("list open sel=%u count=%u id=%u ready=%d link=%d\n", static_cast<unsigned>(s_menuSel),
+               static_cast<unsigned>(sn.count), static_cast<unsigned>(sn.id), sn.ready ? 1 : 0, online ? 1 : 0);
+}
+
+void flMove(int d) {
+    const FlSnap sn = flSnap();
+    if (!sn.ready || sn.count == 0) {
+        return;
+    }
+    s_menuSel = file_list_view::moveSelection(s_menuSel, sn.count, d);
+}
+
+// Клік енкодера: відтворити вибраний файл (PLAYFILE, як у веб-API; id кешу передаємо завжди). Успіх / недійсний список -> закрити.
+void flSelect() {
+    const FlSnap sn = flSnap();
+    if (!sn.ready || sn.count == 0) {
+        PLAYER_LOG("list select ignored: list not ready\n");
+        return;
+    }
+    const uint16_t idx = file_list_view::clampSelection(s_menuSel, sn.count);
+    const media_list::PlayFileResult r = MediaLink::playFile(idx, sn.id, true);
+    PLAYER_LOG("list play %u: %s\n", static_cast<unsigned>(idx), file_list_view::playResultName(r));
+    if (file_list_view::onPlayResult(r) == file_list_view::PlayAction::Close) {
+        closeFileList(r == media_list::PlayFileResult::Ok ? "select" : file_list_view::playResultName(r));
+    }
+}
+
+// Коротке OK у списку: shuffle вкл / викл; LEFT: repeat по колу off -> all -> one. Поточне значення — з дзеркала модуля
+// (іконка в шапці й веб оновлюються, коли модуль підтвердить).
+bool flMirror(bool& shuffle, uint8_t& repeat) {
+    MediaState* ms = mediaStateBuf();
+    if (ms == nullptr || !MediaLink::getState(*ms)) {
+        return false;
+    }
+    shuffle = ms->shuffle;
+    repeat = ms->repeat;
+    return true;
+}
+
+void flToggleShuffle() {
+    bool shuffle = false;
+    uint8_t repeat = 0;
+    if (!flMirror(shuffle, repeat)) {
+        return;
+    }
+    const bool ok = MediaLink::setShuffle(!shuffle);
+    PLAYER_LOG("list shuffle %s (%s)\n", shuffle ? "off" : "on", ok ? "sent" : "not queued");
+    (void)ok;
+}
+
+void flCycleRepeat() {
+    bool shuffle = false;
+    uint8_t repeat = 0;
+    if (!flMirror(shuffle, repeat)) {
+        return;
+    }
+    const uint8_t next = file_list_view::nextRepeat(repeat);
+    const bool ok = MediaLink::setRepeat(next);
+    (void)ok;
+    PLAYER_LOG("list repeat %u -> %u (%s)\n", static_cast<unsigned>(repeat), static_cast<unsigned>(next),
+               ok ? "sent" : "not queued");
+}
+
+// Події у списку файлів. Таймер автозакриття скидає handleLocked() на КОЖНУ подію (включно з VOL_* / MUTE, які він
+// обробляє ДО цієї функції). Обертання енкодера сюди доходить (handleLocked його не перехоплює) і рухає курсор;
+// клік / утримання енкодера, MUTE, VOL_* — у handleLocked. UP / DOWN дублюють обертання (повтор утримання DOWN
+// теж гортає; довге й «пізнє відпускання» DOWN відкинув handleLocked), RIGHT ігнорується (P17c: «файли» <-> «папки»).
+void handleFileListEvent(const Event& e) {
+    const int step = (e.delta > 0) ? e.delta : 1;
+    switch (e.action) {
+        case Action::UP:      flMove(-1); break;
+        case Action::DOWN:    flMove(+1); break;
+        case Action::ENC_CCW: flMove(-step); break;
+        case Action::ENC_CW:  flMove(+step); break;
+        case Action::OK:
+            if (e.longPress) {
+                closeFileList("long");
+            } else if (!e.repeat) {
+                flToggleShuffle();
+            }
+            break;
+        case Action::LEFT:
+            if (!e.longPress && !e.repeat) flCycleRepeat();
+            break;
+        case Action::BACK:
+        case Action::MENU:
+            if (!e.longPress && !e.repeat) closeFileList("back");
+            break;
+        default:
+            break;  // RIGHT та решта — ігноруються
+    }
+}
+
+// Щотакту, поки список відкритий: курсор на поточний трек після завантаження; закриття за лінком, джерелом, носієм,
+// LISTID, таймаутом (предикат — file_list_view::closeReason). Викликати під s_lock.
+void fileListService(uint32_t now) {
+    if (!fileListOpen()) {
+        return;
+    }
+    const bool online = MediaLink::linkState() == LinkState::Online;
+    MediaState* ms = mediaStateBuf();
+    const bool have = online && ms != nullptr && MediaLink::getState(*ms);
+    if (have && !s_flLinkSeen) {  // лінк став Online вже після відкриття: фіксуємо джерело
+        s_flLinkSeen = true;
+        s_flSource = ms->source;
+    }
+    const FlSnap sn = flSnap();
+    s_flBaseId = file_list_view::trackedListId(s_flBaseId, sn.id);
+    if (s_flCursorPending && sn.ready) {
+        s_flCursorPending = false;
+        s_menuSel = file_list_view::initialSelection(MediaLink::currentListIndex(), sn.count);
+    }
+    file_list_view::CloseInput in = {};
+    in.onPlayer = (s_input == inputs_cfg::kPlayer);
+    in.standby = logicallyStandby();
+    in.otaActive = (s_mode == Mode::OtaUpdate);
+    in.irLearn = (s_mode == Mode::IrLearn);
+    in.wifiSetup = (s_mode == Mode::WifiSetup);
+    in.linkLost = s_flLinkSeen && !online;
+    in.sourceChanged = s_flLinkSeen && have && ms->source != s_flSource;
+    in.mediaGone = s_flLinkSeen && have &&
+                   ((ms->source == media_proto::Source::Sd && !ms->sdMounted) ||
+                    (ms->source == media_proto::Source::Usb && !ms->usbPresent));
+    in.listId = sn.id;
+    in.baseId = s_flBaseId;
+    in.timedOut = file_list_view::timedOut(now, s_listLastActionMs, file_list_cfg::kTimeoutMs);
+    const file_list_view::CloseReason why = file_list_view::closeReason(in);
+    if (why != file_list_view::CloseReason::None) {
+        closeFileList(file_list_view::closeReasonName(why));
+        publishState();
+    }
 }
 
 void enterStandby() {
     ampMuteNow();  // [P12a] апаратний MUTE = 0 негайно, ДО решти кроків входу в standby
     APP_LOG("standby on\n");
     closeEq("standby");  // [Prompt 49a]
+    closeFileList("standby");  // [P17b]
     playerPauseOnLeave(s_input, player_logic::kNoInput);  // [P2] standby з Player: pause модулю
     s_phase = Phase::None;
     s_target = AdjustTarget::Volume;  // [Prompt 31]
@@ -2078,6 +2286,7 @@ void changeInput(uint8_t newIdx) {
                newIdx < defaults::kInputCount ? defaults::kInputNames[newIdx] : "?");  // [P15a]
 
     closeEq("input_change");  // [Prompt 49a] зміна входу з будь-якого джерела закриває екран «EQ + баланс»
+    closeFileList("input_change");  // [P17b] ... і список файлів Player
     captureActiveProfile();  // [Prompt 21b] профіль старого входу фіксуємо ДО зміни s_input
     const uint8_t prevIdx = s_input;
     playerPauseOnLeave(prevIdx, newIdx);  // [P2] вихід з Player: pause модулю
@@ -2273,6 +2482,10 @@ void selectFromList() {
 
 // --- Обробники подій -------------------------------------------------------
 void handleMenuEvent(const Event& e) {
+    if (s_menuCtx == MenuContext::PlayerFileList) {  // [P17b]
+        handleFileListEvent(e);
+        return;
+    }
     if (s_menuCtx == MenuContext::StationList) {
         s_listLastActionMs = millis();  // [L1] будь-яка дія у списку перезапускає таймер автозакриття
     }
@@ -2568,6 +2781,7 @@ bool beginIrLearnLocked(Action target) {
         return false;
     }
     closeEq("ir_learn");  // [Prompt 49a] навчання IR закриває екран «EQ + баланс» (до запамʼятовування режиму)
+    closeFileList("ir_learn");  // [P17b] ... і список файлів Player (до запамʼятовування режиму)
     s_irPrevMode = s_mode;
     s_mode = Mode::IrLearn;
     s_irHolding = false;
@@ -2753,6 +2967,11 @@ void handleLocked(const Event& e) {
         // [Prompt 12] WifiSetup тут більше не ігнорується: перемикання входу й
         // гучність працюють (радіо без Wi-Fi недоступне, зовнішні входи — так).
     } else {
+        // [P17b] Список файлів Player: КОЖНА подія користувача (енкодер, кнопки, IR, у т.ч. VOL_* / MUTE, які обробляються
+        // нижче ДО handleMenuEvent) скидає таймер автозакриття (на відміну від списку станцій, де є відома межа L1).
+        if (fileListOpen()) {
+            s_listLastActionMs = millis();
+        }
         // [Prompt 49a] Екран «EQ + баланс» перехоплює ВСІ події (окрема розкладка), у т.ч. енкодера й VOL_*.
         if (eqOpen()) {
             handleEqEvent(e);
@@ -2792,6 +3011,8 @@ void handleLocked(const Event& e) {
                     } else if (!e.repeat && s_mode == Mode::Menu && s_menuCtx == MenuContext::StationList) {
                         // [Prompt 49c] Список станцій: коротке натискання енкодера = запустити вибрану станцію (як OK).
                         selectFromList();
+                    } else if (!e.repeat && fileListOpen()) {
+                        flSelect();  // [P17b] Список файлів: коротке натискання енкодера = відтворити вибраний файл
                     }
                     break;
                 default:
@@ -2836,6 +3057,7 @@ void followWifiMode() {
         return;
     }
     closeEq("wifi_setup");  // [Prompt 49a] AP піднято (Menu -> WifiSetup): екран «EQ + баланс» закривається
+    closeFileList("wifi_setup");  // [P17b] ... і список файлів (s_mode далі перекривається на WifiSetup)
     s_mode = want;
     s_menuCtx = MenuContext::None;
     s_menuSel = 0;
@@ -2870,6 +3092,8 @@ void tickLocked() {
         closeStationList();
         publishState();
     }
+
+    fileListService(now);  // [P17b] список файлів Player: курсор після завантаження, закриття за лінком / джерелом / носієм / LISTID / таймаутом
 
     if (s_otaAbortPending) {  // [Prompt 16] otaFailed() не отримав мʼютекс
         s_otaAbortPending = false;
@@ -2957,6 +3181,8 @@ void taskMain(void*) {
 void closeAnyMenu(const char* eqReason) {
     if (eqOpen()) {
         closeEq(eqReason);
+    } else if (fileListOpen()) {
+        closeFileList(eqReason);  // [P17b] без цього closeStationList() повернув би режим Radio посеред Player
     } else if (s_mode == Mode::Menu) {
         closeStationList();
     }
@@ -3380,6 +3606,7 @@ bool AppController::beginOta() {
     bool ok = false;
     if (s_mode != Mode::IrLearn && s_mode != Mode::OtaUpdate && !restarting()) {  // [Prompt 28]
         closeEq("ota");  // [Prompt 49a] OTA закриває екран «EQ + баланс» (до запамʼятовування режиму)
+        closeFileList("ota");  // [P17b] ... і список файлів Player
         s_otaPrevMode = s_mode;
         s_otaAbortPending = false;
         publishOtaProgress(0);  // спершу 0, потім режим: екран не покаже старий відсоток

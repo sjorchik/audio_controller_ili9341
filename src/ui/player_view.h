@@ -21,7 +21,8 @@ namespace player_view {
 constexpr int kGlyphW = 16;
 constexpr int kGlyphH = 14;
 
-enum class Glyph : uint8_t { Shuffle, Repeat, RepeatOne, Play, Pause, Stop, Scan };
+// [P17b] Files / Folder додано В КІНЕЦЬ: піктограма режиму списку файлів («усі файли» / «за папками») в шапці екрана списку.
+enum class Glyph : uint8_t { Shuffle, Repeat, RepeatOne, Play, Pause, Stop, Scan, Files, Folder };
 
 // kGlyphH вказівників на рядки; ніколи не nullptr.
 const char* const* glyphRows(Glyph g);

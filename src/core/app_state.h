@@ -44,6 +44,7 @@
 // AdjustTarget тепер {Volume, Balance}.
 // [V1] ДОДАНО: vuSensDb (лише в кінець структури) — чутливість VU АКТИВНОГО входу, дБ (vu_sens_cfg::kMinDb..kMaxDb,
 // 0 = нейтрально). Публікує AppController (publishState). Нуль = дефолт, тож app_state.cpp не змінюється.
+// [P17b] ДОДАНО: MenuContext::PlayerFileList (в кінець enum); menuSelection на цьому екрані = індекс файла у кеші списку.
 // [Prompt 17] НЕ ВИКОРИСТОВУЮТЬСЯ: ui/screens читає рівні VU напряму з
 // VuSourceDecodedPcm::read() (частота кадру), минаючи AppState. Поля лишено, щоб не міняти POD-структуру.
 
@@ -78,6 +79,9 @@ enum class MenuContext : uint8_t {
     None,
     StationList,
     EqBalance,  // [Prompt 49a] ДОДАНО: екран «EQ + баланс» (Mode::Menu); відтворення / вхід / мʼют не зупиняються
+    // [P17b] ДОДАНО (в кінець): список файлів Player (Mode::Menu на вході Player; плоский список «усі файли»). У веб-API
+    // /api/status віддається як "None" (контракт не змінено; див. menuContextName у net/web_server.cpp).
+    PlayerFileList,
 };
 
 // [Prompt 10] ДОДАНО: детальний статус потоку для UI. Незалежно від

@@ -65,6 +65,41 @@ const char* const kRepeatOne[kGlyphH] = {
     "................",
 };
 
+// [P17b] «Файли»: список (маркери й рядки). «Папки»: тека. Обидві — для шапки екрана списку файлів.
+const char* const kFiles[kGlyphH] = {
+    "................",
+    ".XX..XXXXXXXXX..",
+    ".XX..XXXXXXXXX..",
+    "................",
+    ".XX..XXXXXXXXX..",
+    ".XX..XXXXXXXXX..",
+    "................",
+    ".XX..XXXXXXXXX..",
+    ".XX..XXXXXXXXX..",
+    "................",
+    ".XX..XXXXXXXXX..",
+    ".XX..XXXXXXXXX..",
+    "................",
+    "................",
+};
+
+const char* const kFolder[kGlyphH] = {
+    "................",
+    "................",
+    ".XXXXX..........",
+    ".X...X..........",
+    ".X...XXXXXXXXX..",
+    ".X...........X..",
+    ".X...........X..",
+    ".X...........X..",
+    ".X...........X..",
+    ".X...........X..",
+    ".X...........X..",
+    ".XXXXXXXXXXXXXX.",
+    "................",
+    "................",
+};
+
 const char* const kPlay[kGlyphH] = {
     "................",
     "...XX...........",
@@ -222,6 +257,8 @@ const char* const* glyphRows(Glyph g) {
         case Glyph::Pause:     return kPause;
         case Glyph::Stop:      return kStop;
         case Glyph::Scan:      return kScan;
+        case Glyph::Files:     return kFiles;    // [P17b]
+        case Glyph::Folder:    return kFolder;   // [P17b]
     }
     return kStop;
 }

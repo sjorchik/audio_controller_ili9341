@@ -33,6 +33,9 @@
 
 #include "config/player_screen_config.h"   // [P3] P3_APPLIED: розкладка екрана Player
 #include "ui/player_view.h"                // [P3] чиста логіка екрана Player
+#include "config/file_list_config.h"        // [P17b] розкладка екрана «Список файлів» Player
+#include "core/file_list_view.h"            // [P17b] чиста логіка списку (вікно, обрізання імен, лічильник)
+#include "core/media_link.h"                // [P17b] ЛИШЕ читання кешу списку (listRead) і лінку; команд не шле
 
 // [Prompt 11] ВИНЯТОК З ІЗОЛЯЦІЇ: окрім AppState::snapshot(), цей файл читає
 // UiFonts/UiIcons і StationStore::count()/get() (список станцій потрібен одразу
@@ -1130,6 +1133,152 @@ void drawStationList(const AppStateData& s) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// [P17b] Список файлів Player (Mode::Menu + MenuContext::PlayerFileList)
+// ---------------------------------------------------------------------------
+// Дані — кеш списку media-модуля (core/media_list): UI лише ЧИТАЄ його через MediaLink::listRead (короткий мʼютекс лінка,
+// ≤ kRows копій імен за кадр у статичний буфер; весь кеш не копіюється, нових String / динамічної памʼяті немає).
+// Курсор (AppStateData::menuSelection), стан шапки (shuffle / repeat з AppStateData::player) — з AppState. Кеш наповнюється
+// поза AppState, тож кадр перемальовується й за зміною «підпису» кешу (flSigChanged), а не лише за memcmp знімка.
+// Логіка (вікно, обрізання, лічильник) — core/file_list_view; числа й тексти — config/file_list_config.h.
+namespace flc = file_list_cfg;
+
+struct FlFrame {                 // копія видимих рядків (статична: display-задача єдина)
+    bool     ready;
+    uint16_t id;
+    uint16_t count;
+    bool     truncated;
+    uint16_t first;
+    char     names[flc::kRows][flc::kNameRawBytes];
+};
+FlFrame  s_flFrame = {};
+bool     s_flFirstValid = false;   // вікно списку: перший кадр після відкриття «прилипає» до низу (як у списку станцій)
+uint16_t s_flFirst = 0;
+char     s_flSan[flc::kNameFitBytes];
+char     s_flFit[flc::kNameFitBytes];
+
+struct FlSig {                   // що змінилось у кеші / курсорі поза AppState
+    bool     ready;
+    uint16_t id;
+    uint16_t count;
+    bool     truncated;
+    int32_t  cur;                // поточний трек у списку (-1 — невідомо)
+};
+FlSig   s_flSig = {};
+bool    s_flSigValid = false;
+int32_t s_flCur = -1;
+
+struct FlReadCtx {
+    uint16_t sel;
+    FlFrame* f;
+};
+
+void flReadSig(const media_list::MediaListCache& c, void* ctx) {
+    FlSig* g = static_cast<FlSig*>(ctx);
+    g->ready = c.ready();
+    g->id = c.id();
+    g->count = c.ready() ? c.trackCount() : static_cast<uint16_t>(0);
+    g->truncated = c.truncated();
+}
+
+// Викликати щокадру, поки список на екрані. true — кеш або поточний трек змінились (потрібен повний вивід).
+bool flSigChanged() {
+    FlSig g = {};
+    if (!MediaLink::listRead(flReadSig, &g)) return false;   // мʼютекс зайнятий: лишаємо попередній кадр
+    g.cur = g.ready ? MediaLink::currentListIndex() : -1;
+    // Порівняння ПОЛЕ ЗА ПОЛЕМ (не memcmp): байти вирівнювання не мають викликати зайве перемалювання щокадру.
+    const bool changed = !s_flSigValid || g.ready != s_flSig.ready || g.id != s_flSig.id || g.count != s_flSig.count ||
+                         g.truncated != s_flSig.truncated || g.cur != s_flSig.cur;
+    s_flSig = g;
+    s_flSigValid = true;
+    s_flCur = g.cur;
+    return changed;
+}
+
+void flReadRows(const media_list::MediaListCache& c, void* ctx) {
+    FlReadCtx* r = static_cast<FlReadCtx*>(ctx);
+    FlFrame* f = r->f;
+    f->ready = c.ready();
+    f->id = c.id();
+    f->count = c.ready() ? c.trackCount() : static_cast<uint16_t>(0);
+    f->truncated = c.truncated();
+    f->first = 0;
+    if (!f->ready) return;
+    const uint16_t sel = file_list_view::clampSelection(r->sel, f->count);
+    f->first = file_list_view::windowFirst(s_flFirst, s_flFirstValid, sel, f->count, flc::kRows);
+    s_flFirst = f->first;
+    s_flFirstValid = true;
+    for (uint8_t i = 0; i < flc::kRows; ++i) {
+        const uint32_t idx = static_cast<uint32_t>(f->first) + i;
+        if (idx < f->count) strlcpy(f->names[i], c.trackName(static_cast<uint16_t>(idx)), sizeof(f->names[i]));
+        else                f->names[i][0] = '\0';
+    }
+}
+
+int32_t flTextWidth(const char* utf8, void*) {
+    return UiFonts::textWidth(utf8, FontSize::Small);
+}
+
+void flWindowReset() {
+    s_flFirstValid = false;
+    s_flSigValid = false;
+}
+
+void drawFileList(const AppStateData& s) {
+    const PlayerInfo& p = s.player;
+
+    // Шапка: назва ліворуч, праворуч піктограми shuffle / repeat / «файли» (у P17b завжди «файли»).
+    D::fillRect(0, 0, flc::kPanelW, flc::kHeaderH, flc::kColorHeaderBg);
+    D::drawText(flc::kTitleText, flc::kHeaderPadX, flc::kHeaderTitleY, FontSize::Small, flc::kColorHeaderTitle);
+    D::drawLine(0, flc::kHeaderLineY, static_cast<int16_t>(flc::kPanelW - 1), flc::kHeaderLineY, flc::kColorHeaderLine);
+    drawGlyph(player_view::Glyph::Shuffle, flc::glyphX(flc::kSlotShuffle), flc::kGlyphY,
+              p.shuffle ? flc::kColorIconOn : flc::kColorIconOff);
+    drawGlyph(p.repeat == 1 ? player_view::Glyph::RepeatOne : player_view::Glyph::Repeat, flc::glyphX(flc::kSlotRepeat),
+              flc::kGlyphY, p.repeat != 0 ? flc::kColorIconOn : flc::kColorIconOff);
+    drawGlyph(player_view::Glyph::Files, flc::glyphX(flc::kSlotScope), flc::kGlyphY, flc::kColorIconScope);
+
+    // Нижній рядок (фон завжди; лічильник — коли є список).
+    D::fillRect(0, flc::kFooterY, flc::kPanelW, flc::kFooterH, flc::kColorFooterBg);
+
+    // Кеш: ≤ kRows імен за кадр. Якщо мʼютекс зайнятий — лишається попередній вміст s_flFrame (перший кадр — «Завантаження...»).
+    FlReadCtx rc = {s.menuSelection, &s_flFrame};
+    MediaLink::listRead(flReadRows, &rc);
+    const FlFrame& f = s_flFrame;
+
+    const bool online = (p.link == LinkState::Online);
+    const file_list_view::ViewKind vk = file_list_view::viewKind(online, f.ready, f.count);
+    const char* status = nullptr;
+    if (vk == file_list_view::ViewKind::NoLink)       status = flc::kNoLinkText;
+    else if (vk == file_list_view::ViewKind::Loading) status = flc::kLoadingText;
+    else if (vk == file_list_view::ViewKind::Empty)   status = flc::kNoFilesText;
+    if (status != nullptr) {
+        drawCentered(status, flc::kStatusY, FontSize::Large, flc::kColorStatus);
+        return;
+    }
+
+    const uint16_t sel = file_list_view::clampSelection(s.menuSelection, f.count);
+    const int32_t maxW = flc::kPanelW - flc::kTextX - flc::kTextRightPad;
+    for (uint8_t i = 0; i < flc::kRows; ++i) {
+        const uint32_t idx = static_cast<uint32_t>(f.first) + i;
+        const int16_t y = static_cast<int16_t>(flc::kRowsTop + i * flc::kRowH);
+        const bool isSel = (idx == sel);
+        if (isSel) D::fillRect(0, y, flc::kPanelW, flc::kRowH, flc::kColorSelectionBg);
+        if (idx >= f.count) continue;   // порожній рядок
+        if (static_cast<int32_t>(idx) == s_flCur) {
+            D::fillRect(flc::kMarkX, static_cast<int16_t>(y + flc::kMarkDy), flc::kMarkW, flc::kMarkH, flc::kColorMark);
+        }
+        player_view::sanitizeText(f.names[i], s_flSan, sizeof(s_flSan));   // символи, яких немає у шрифті, -> '?'
+        file_list_view::fitName(s_flSan, s_flFit, sizeof(s_flFit), maxW, flTextWidth, nullptr);
+        D::drawText(s_flFit, flc::kTextX, static_cast<int16_t>(y + flc::kTextDy), FontSize::Small,
+                    isSel ? flc::kColorTextSel : flc::kColorText);
+    }
+
+    char counter[flc::kCounterBytes];
+    if (file_list_view::formatCounter(sel, f.count, f.truncated, counter, sizeof(counter)) > 0) {
+        D::drawText(counter, flc::kFooterPadX, flc::kFooterTextY, FontSize::Small, flc::kColorCounter);
+    }
+}
+
 // [Prompt 49b] Екран «EQ + Balance»: шапка (назва екрана й назва активного входу), вертикальні
 // стовпчиків (смуги EQ і баланс) від спільної нульової лінії. Значення зі знаком над кінцем додатного
 // стовпчика або під кінцем від'ємного; 0 — лише лінія, значення «0» над нею. Вибраний стовпчик — підсвітка
@@ -1456,6 +1605,10 @@ bool frame() {
         s_wifiBarsDrawn = s_wifiBars;
         full = true;
     }
+    // [P17b] Список файлів: кеш наповнюється поза AppState (задача media_link) — зміну «підпису» кешу / поточного треку
+    // перевіряємо щокадру (один короткий listRead) і лише тоді перемальовуємо. Без змін кадр не виводиться.
+    const bool fileListShown = !s.restarting && s.mode == Mode::Menu && s.menuContext == MenuContext::PlayerFileList;
+    if (fileListShown && flSigChanged()) full = true;
     int rowMin = 0x7FFF;
     int rowMax = -1;
     auto markRows = [&rowMin, &rowMax](int y, int h) {
@@ -1570,6 +1723,7 @@ bool frame() {
         case Mode::Menu:
             if (s.menuContext == MenuContext::StationList)    drawStationList(s);
             else if (s.menuContext == MenuContext::EqBalance) drawEqBalance(s);   // [Prompt 49a/49b]
+            else if (s.menuContext == MenuContext::PlayerFileList) drawFileList(s);   // [P17b]
             else                                              drawPlaceholder("Menu (TODO)");
             break;
         case Mode::IrLearn:       drawIrLearn(s);                break;   // [Prompt 15]
@@ -1579,6 +1733,8 @@ bool frame() {
     }
     // [L1] Список станцій не на екрані — наступне відкриття почнеться з початкового положення вікна.
     if (!(s.mode == Mode::Menu && s.menuContext == MenuContext::StationList)) listWindowReset();
+    // [P17b] Список файлів не на екрані — наступне відкриття почнеться з початкового положення вікна й перемалюється.
+    if (!fileListShown) flWindowReset();
     // [S2c1] Змінились лише VU / marquee: передати тільки їхні рядки (буфер перемальовано повністю).
     if (((mainScreen && ml::kPartialPush) || otaOnly) && !full && rowMax > rowMin) {   // [S2c2c] + OTA
         D::setPushBand(static_cast<int16_t>(rowMin), static_cast<int16_t>(rowMax - rowMin));
