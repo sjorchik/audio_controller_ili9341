@@ -207,6 +207,12 @@ struct AppStateData {
     // Стан Player (media-модуль). Повний — на вході Player; на інших входах осмислене лише player.link, решта нулі.
     // Нулі = «немає даних» (Offline / Off / Idle), тож app_state.cpp не змінюється. Лише AppController пише.
     PlayerInfo player;
+
+    // --- [P17c2] ДОДАНО (в кінець структури) ---
+    // Список файлів Player у режимі «за папками» (false = «усі файли»). Коли true, menuSelection = номер РЯДКА папки
+    // fileListFolder (не індекс файла). Поза списком false / 0. Лише AppController пише.
+    bool fileListFolders;
+    uint16_t fileListFolder;   // запис папки в кеші списку (0 = корінь)
 };
 
 class AppState {

@@ -33,7 +33,7 @@ PRE = r'''
 
 #define APP_LOG(...) do {} while (0)
 enum class Mode { Standby, Radio, ExternalInput, Menu, IrLearn, WifiSetup, OtaUpdate };
-enum class MenuContext { None, StationList, EqBalance };
+enum class MenuContext { None, StationList, EqBalance, PlayerFileList };
 enum class AdjustTarget { Volume, Balance };
 namespace defaults { const char* const kInputNames[4] = {"R", "C", "A", "P"}; }
 namespace cfg { constexpr int kInputUpStep = -1, kInputDownStep = 1, kStationLeftStep = -1, kStationRightStep = 1; }
@@ -77,6 +77,11 @@ static void eqMoveSelection(int) {}
 static void eqAdjustSelected(int) { t("eqAdj"); }
 static void selectFromList() {}
 static void closeStationList() {}
+// [P17c4] Список файлів Player: заглушки без слідів у g_trace (логіку списку тест не перевіряє).
+static void closeFileList(const char*) {}
+static void handleFileListEvent(const Event&) {}
+static bool fileListOpen() { return false; }
+static void flSelect() {}
 static void moveListSelection(int) { t("move"); }
 static void openStationList() { t("stationList"); }
 static void togglePlayPause() {}

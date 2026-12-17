@@ -218,6 +218,7 @@
 #include "config/station_list_config.h"   // [L1] station_list_cfg::kTimeoutMs (автозакриття списку станцій)
 #include "config/file_list_config.h"      // [P17b] file_list_cfg::kTimeoutMs (автозакриття списку файлів Player)
 #include "core/file_list_view.h"           // [P17b] чиста логіка списку файлів (курсор, закриття, repeat)
+#include "core/folder_view.h"              // [P17c2] режим «за папками»: курсор (дерево й рядки — core/folder_nav)
 
 #include "config/features.h"  // [Prompt 23c]
 #include "config/input_selector_config.h"  // [Prompt 48a] kRelaySettleMs
@@ -327,6 +328,12 @@ uint16_t s_flBaseId = 0;            // LISTID, з яким працює спис
 media_proto::Source s_flSource = media_proto::Source::Off;  // джерело модуля, коли список «побачив» лінк Online
 bool s_flLinkSeen = false;          // лінк Online бачили після відкриття (до цього «Немає зв'язку», закриття за лінком вимкнено)
 bool s_flCursorPending = false;     // курсор ще треба поставити на поточний трек, коли список завантажиться
+// [P17c2] Режим «за папками»: s_menuSel = номер рядка поточної папки. Вміст папки будується лише під мʼютексом кешу
+// (MediaLink::listRead) при перемиканні режиму / вході / виході.
+bool s_flFolders = false;
+folder_nav::FolderNav s_flNav;
+folder_nav::FolderContent s_flContent;
+uint16_t s_flContentId = 0;         // LISTID, для якого побудовано s_flContent (0 = не побудовано)
 
 Phase s_phase = Phase::None;
 uint32_t s_phaseStartMs = 0;
@@ -997,6 +1004,8 @@ struct PubCtx {
     int8_t eqGainsDb[eq_cfg::kBandCount];    // [Prompt 49a]
     char inputName[kInputNameMax];  // [Prompt 23b]
     int8_t vuSensDb;                // [V1]
+    bool fileListFolders;           // [P17c2]
+    uint16_t fileListFolder;        // [P17c2]
 };
 
 void applyPub(AppStateData& s, void* c) {
@@ -1017,6 +1026,8 @@ void applyPub(AppStateData& s, void* c) {
     memcpy(s.eqGainsDb, p->eqGainsDb, sizeof(s.eqGainsDb));  // [Prompt 49a]
     memcpy(s.inputName, p->inputName, sizeof(s.inputName));  // [Prompt 23b]
     s.vuSensDb = p->vuSensDb;                                // [V1]
+    s.fileListFolders = p->fileListFolders;                  // [P17c2]
+    s.fileListFolder = p->fileListFolder;                    // [P17c2]
 }
 
 void publishState() {
@@ -1025,6 +1036,8 @@ void publishState() {
                 s_inputMask, s_balance};
     resolveInputName(s_input, p.inputName, sizeof(p.inputName));  // [Prompt 23b]
     p.vuSensDb = s_vuSens;                                        // [V1]
+    p.fileListFolders = s_menuCtx == MenuContext::PlayerFileList && s_flFolders;   // [P17c2]
+    p.fileListFolder = p.fileListFolders ? s_flNav.current() : folder_nav::kRoot;
     // [Prompt 49a] Поки відкритий екран «EQ + баланс» — вибраний параметр і пресет EQ активного входу (з Settings:
     // джерело правди, тож зміна з вебу теж видна); інакше нулі.
     if (eqOpen()) {
@@ -2005,12 +2018,15 @@ FlSnap flSnap() {
     return sn;
 }
 
+bool flApplyMode(bool folders, const FlSnap& sn);  // [P17c3] визначено нижче (після flDirFn)
+
 void closeFileList(const char* reason) {
     if (!fileListOpen()) {
         return;
     }
     s_menuCtx = MenuContext::None;
     s_menuSel = 0;
+    s_flFolders = false;  // [P17c2]
     s_mode = (s_input == 0) ? Mode::Radio : Mode::ExternalInput;  // список відкривається лише на Player (s_input != 0)
     PLAYER_LOG("list close (%s)\n", reason);
     (void)reason;  // PLAYER_DEBUG = 0: лог вимкнено
@@ -2039,9 +2055,19 @@ void requestPlayerList() {
     s_flLinkSeen = have;
     s_menuSel = 0;
     s_flCursorPending = true;
+    s_flFolders = false;  // [P17c3] режим екрана далі = scope модуля (нижче, а якщо кеш не готовий — fileListService)
+    s_flContentId = 0;
+    s_flNav.reset();
     if (sn.ready) {
         s_menuSel = file_list_view::initialSelection(MediaLink::currentListIndex(), sn.count);  // курсор на поточному треку
         s_flCursorPending = false;
+        // [P17c3] Початковий режим = scope модуля (SCOPE 1 -> «за папками» в папці поточного треку). Не вдалося
+        // (мʼютекс зайнятий) -> fileListService повторить, коли s_flCursorPending = true.
+        if (have && sn.count > 0 &&
+            folder_view::modeForScope(ms->scopeKnown, ms->scopeFolder) == folder_view::ListMode::Folders &&
+            !flApplyMode(true, sn)) {
+            s_flCursorPending = true;
+        }
     }
     s_menuCtx = MenuContext::PlayerFileList;
     s_mode = Mode::Menu;
@@ -2055,18 +2081,192 @@ void flMove(int d) {
     if (!sn.ready || sn.count == 0) {
         return;
     }
-    s_menuSel = file_list_view::moveSelection(s_menuSel, sn.count, d);
+    uint16_t count = sn.count;
+    if (s_flFolders) {  // [P17c2] рух по рядках поточної папки
+        if (sn.id != s_flContentId) return;   // список змінився: закриє fileListService()
+        count = folder_view::selectableRows(s_flContent, s_flNav.atRoot());
+    }
+    s_menuSel = file_list_view::moveSelection(s_menuSel, count, d);
+}
+
+// --- [P17c2] Режим «за папками» ---
+enum class FlDirOp : uint8_t { Open, Click };
+struct FlDirCtx {
+    FlDirOp op;
+    int32_t track;     // Open: поточний трек (< 0 — невідомо)
+    bool done;         // Open: режим можна вмикати
+    bool stale;        // Click: кеш уже не той, з якого побудовано вміст
+    bool play;         // Click: вибрано файл
+    uint16_t index;    // Click: 0-базний трек
+};
+
+// Під мʼютексом кешу: всередині жодних викликів MediaLink.
+void flDirFn(const media_list::MediaListCache& c, void* ctx) {
+    FlDirCtx* d = static_cast<FlDirCtx*>(ctx);
+    if (!c.ready()) return;
+    const folder_nav::Tree t = folder_nav::makeTree(c);
+    if (d->op == FlDirOp::Open) {
+        uint16_t cursor = 0;
+        const uint16_t track = (d->track >= 0 && d->track < c.trackCount()) ? static_cast<uint16_t>(d->track)
+                                                                            : folder_nav::kNone;
+        folder_nav::openAtTrack(t, track, s_flNav, cursor);   // не знайдено -> корінь, курсор 0
+        if (!folder_nav::buildContent(t, s_flNav.current(), s_flContent)) return;
+        s_flContentId = c.id();
+        s_menuSel = folder_view::clampCursor(s_flContent, s_flNav.atRoot(), cursor);
+        d->done = true;
+        return;
+    }
+    if (c.id() != s_flContentId) {
+        d->stale = true;
+        return;
+    }
+    if (!s_flNav.revalidate(t)) {   // захист: дерево не відповідає стеку -> корінь
+        folder_nav::buildContent(t, folder_nav::kRoot, s_flContent);
+        s_menuSel = 0;
+        return;
+    }
+    folder_nav::Row row;
+    if (!folder_nav::rowAt(s_flContent, s_flNav.atRoot(), s_menuSel, row)) return;
+    switch (row.kind) {
+        case folder_nav::RowKind::File:
+            d->play = true;
+            d->index = row.index;
+            break;
+        case folder_nav::RowKind::Folder:
+            if (s_flNav.enter(row.index, s_menuSel)) {
+                folder_nav::buildContent(t, s_flNav.current(), s_flContent);
+                s_menuSel = folder_view::enterCursor(s_flContent, s_flNav.atRoot());
+            }
+            break;
+        case folder_nav::RowKind::Up: {
+            const folder_nav::UpResult up = s_flNav.up();
+            if (up.ok) {
+                folder_nav::buildContent(t, s_flNav.current(), s_flContent);
+                s_menuSel = folder_view::upCursor(s_flContent, s_flNav.atRoot(), up);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+// [P17c3] Перемикає ЕКРАН в режим folders (true = «за папками», false = «усі файли»). Політика курсора (як P17c2):
+// «за папками» — папка поточного треку з курсором на ньому (openAtTrack; не знайдено -> корінь, курсор 0);
+// «усі файли» — курсор на поточному треку. false — не вдалося (кеш не готовий, порожній, мʼютекс зайнятий):
+// стан не змінено, fileListService повторить на наступному тіку.
+bool flApplyMode(bool folders, const FlSnap& sn) {
+    if (!sn.ready || sn.count == 0) {
+        return false;
+    }
+    const int32_t cur = MediaLink::currentListIndex();
+    if (folders) {
+        FlDirCtx d = {FlDirOp::Open, cur, false, false, false, 0};
+        if (!MediaLink::listRead(flDirFn, &d) || !d.done) {
+            return false;
+        }
+        s_flFolders = true;
+    } else {
+        s_flFolders = false;
+        s_menuSel = file_list_view::initialSelection(cur, sn.count);
+    }
+    s_flCursorPending = false;
+    PLAYER_LOG("list view %s sel=%u\n", s_flFolders ? "folders" : "all", static_cast<unsigned>(s_menuSel));
+    return true;
+}
+
+// [P17c3] RIGHT: НЕ перемикає екран сам, а шле SCOPE (як веб: «усі файли» = 0, «за папками» = 1) — протилежне поточному
+// scope модуля. Екран перемкне fileListService, коли модуль підтвердить подією SCOPE (дзеркало). Лінк не Online або
+// команду не прийнято — нічого не змінюється (екран при offline і так показує «Немає зв'язку»).
+void flRequestScope() {
+    if (MediaLink::linkState() != LinkState::Online) {
+        PLAYER_LOG("list scope ignored: link not online\n");
+        return;
+    }
+    MediaState* ms = mediaStateBuf();
+    if (ms == nullptr || !MediaLink::getState(*ms)) {
+        return;
+    }
+    const bool folderOnly = folder_view::nextScopeFolder(ms->scopeKnown, ms->scopeFolder);
+    const bool ok = MediaLink::setScopeFolder(folderOnly);
+    PLAYER_LOG("list scope %s (%s)\n", folderOnly ? "folder" : "all", ok ? "sent" : "not queued");
+    (void)ok;
+}
+
+// [P17c3] BACK / MENU у «за папками» на глибині > 0: на рівень вгору, як «..» (курсор на папці, з якої вийшли).
+struct FlBackCtx {
+    bool stale;      // кеш уже не той, з якого побудовано вміст
+    bool closeList;  // вже в корені / кеш не готовий: закрити список
+};
+
+// Під мʼютексом кешу: всередині жодних викликів MediaLink.
+void flBackFn(const media_list::MediaListCache& c, void* ctx) {
+    FlBackCtx* d = static_cast<FlBackCtx*>(ctx);
+    if (!c.ready()) {
+        d->closeList = true;
+        return;
+    }
+    if (c.id() != s_flContentId) {
+        d->stale = true;
+        return;
+    }
+    const folder_nav::Tree t = folder_nav::makeTree(c);
+    if (!s_flNav.revalidate(t)) {   // захист: дерево не відповідає стеку -> корінь
+        folder_nav::buildContent(t, folder_nav::kRoot, s_flContent);
+        s_menuSel = 0;
+        return;
+    }
+    const folder_nav::UpResult up = s_flNav.up();
+    if (!up.ok) {
+        d->closeList = true;
+        return;
+    }
+    folder_nav::buildContent(t, s_flNav.current(), s_flContent);
+    s_menuSel = folder_view::upCursor(s_flContent, s_flNav.atRoot(), up);
+}
+
+void flBack() {
+    if (folder_view::backAction(s_flFolders, s_flNav.atRoot()) == folder_view::BackAction::Close) {
+        closeFileList("back");
+        return;
+    }
+    FlBackCtx d = {false, false};
+    if (!MediaLink::listRead(flBackFn, &d)) {
+        return;   // мʼютекс зайнятий: користувач повторить
+    }
+    if (d.stale) {
+        closeFileList("stale_list");
+    } else if (d.closeList) {
+        closeFileList("back");
+    }
 }
 
 // Клік енкодера: відтворити вибраний файл (PLAYFILE, як у веб-API; id кешу передаємо завжди). Успіх / недійсний список -> закрити.
+// [P17c2] У режимі «за папками» клік по папці / «..» лише змінює папку.
 void flSelect() {
     const FlSnap sn = flSnap();
     if (!sn.ready || sn.count == 0) {
         PLAYER_LOG("list select ignored: list not ready\n");
         return;
     }
-    const uint16_t idx = file_list_view::clampSelection(s_menuSel, sn.count);
-    const media_list::PlayFileResult r = MediaLink::playFile(idx, sn.id, true);
+    uint16_t idx = file_list_view::clampSelection(s_menuSel, sn.count);
+    uint16_t id = sn.id;
+    if (s_flFolders) {
+        FlDirCtx d = {FlDirOp::Click, -1, false, false, false, 0};
+        if (!MediaLink::listRead(flDirFn, &d)) {
+            return;   // мʼютекс зайнятий: користувач повторить клік
+        }
+        if (d.stale) {
+            closeFileList("stale_list");
+            return;
+        }
+        if (!d.play) {
+            return;
+        }
+        idx = d.index;
+        id = s_flContentId;
+    }
+    const media_list::PlayFileResult r = MediaLink::playFile(idx, id, true);
     PLAYER_LOG("list play %u: %s\n", static_cast<unsigned>(idx), file_list_view::playResultName(r));
     if (file_list_view::onPlayResult(r) == file_list_view::PlayAction::Close) {
         closeFileList(r == media_list::PlayFileResult::Ok ? "select" : file_list_view::playResultName(r));
@@ -2130,12 +2330,15 @@ void handleFileListEvent(const Event& e) {
         case Action::LEFT:
             if (!e.longPress && !e.repeat) flCycleRepeat();
             break;
+        case Action::RIGHT:   // [P17c3] шле SCOPE; екран перемикається за scope модуля (fileListService)
+            if (!e.longPress && !e.repeat) flRequestScope();
+            break;
         case Action::BACK:
-        case Action::MENU:
-            if (!e.longPress && !e.repeat) closeFileList("back");
+        case Action::MENU:    // [P17c3] у папці вгору, у корені й у «усіх файлах» — закрити
+            if (!e.longPress && !e.repeat) flBack();
             break;
         default:
-            break;  // RIGHT та решта — ігноруються
+            break;  // решта — ігноруються
     }
 }
 
@@ -2154,9 +2357,29 @@ void fileListService(uint32_t now) {
     }
     const FlSnap sn = flSnap();
     s_flBaseId = file_list_view::trackedListId(s_flBaseId, sn.id);
-    if (s_flCursorPending && sn.ready) {
-        s_flCursorPending = false;
-        s_menuSel = file_list_view::initialSelection(MediaLink::currentListIndex(), sn.count);
+    // [P17c3] scope модуля — єдине джерело правди для режиму екрана (зміна з веба / з RIGHT теж узгоджується).
+    // Невідомий scope = «усі файли». Без актуального дзеркала (have = false) режим НЕ міняємо.
+    if (sn.ready) {
+        const folder_view::ListMode want =
+            have ? folder_view::modeForScope(ms->scopeKnown, ms->scopeFolder) : folder_view::ListMode::All;
+        bool changed = false;
+        if (s_flCursorPending) {
+            s_flCursorPending = false;
+            if (want == folder_view::ListMode::Folders && sn.count > 0) {
+                if (flApplyMode(true, sn)) {
+                    changed = true;
+                } else {
+                    s_flCursorPending = true;   // мʼютекс зайнятий: повторимо
+                }
+            } else {
+                s_menuSel = file_list_view::initialSelection(MediaLink::currentListIndex(), sn.count);
+            }
+        } else if (have && folder_view::needsSwitch(s_flFolders, want)) {
+            changed = flApplyMode(want == folder_view::ListMode::Folders, sn);
+        }
+        if (changed) {
+            publishState();
+        }
     }
     file_list_view::CloseInput in = {};
     in.onPlayer = (s_input == inputs_cfg::kPlayer);

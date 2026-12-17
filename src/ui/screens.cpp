@@ -35,6 +35,7 @@
 #include "ui/player_view.h"                // [P3] чиста логіка екрана Player
 #include "config/file_list_config.h"        // [P17b] розкладка екрана «Список файлів» Player
 #include "core/file_list_view.h"            // [P17b] чиста логіка списку (вікно, обрізання імен, лічильник)
+#include "core/folder_view.h"               // [P17c2] режим «за папками»
 #include "core/media_link.h"                // [P17b] ЛИШЕ читання кешу списку (listRead) і лінку; команд не шле
 
 // [Prompt 11] ВИНЯТОК З ІЗОЛЯЦІЇ: окрім AppState::snapshot(), цей файл читає
@@ -1150,12 +1151,23 @@ struct FlFrame {                 // копія видимих рядків (ст
     bool     truncated;
     uint16_t first;
     char     names[flc::kRows][flc::kNameRawBytes];
+    // [P17c2]
+    bool     folders;                          // кадр зібрано в режимі «за папками»
+    uint16_t rows;                             // усього рядків (файлів або рядків папки)
+    uint16_t sel;                              // курсор у межах rows
+    folder_nav::RowKind kinds[flc::kRows];
+    uint16_t index[flc::kRows];                // File: трек; Folder: запис папки
+    char     folderName[flc::kNameRawBytes];
 };
 FlFrame  s_flFrame = {};
 bool     s_flFirstValid = false;   // вікно списку: перший кадр після відкриття «прилипає» до низу (як у списку станцій)
 uint16_t s_flFirst = 0;
 char     s_flSan[flc::kNameFitBytes];
 char     s_flFit[flc::kNameFitBytes];
+// [P17c2] Власна копія вмісту папки display-задачі; будується лише при зміні папки / списку.
+folder_nav::FolderContent s_flContent;
+bool     s_flContentValid = false;
+uint16_t s_flContentId = 0;
 
 struct FlSig {                   // що змінилось у кеші / курсорі поза AppState
     bool     ready;
@@ -1171,6 +1183,8 @@ int32_t s_flCur = -1;
 struct FlReadCtx {
     uint16_t sel;
     FlFrame* f;
+    bool folders;      // [P17c2]
+    uint16_t folder;   // [P17c2]
 };
 
 void flReadSig(const media_list::MediaListCache& c, void* ctx) {
@@ -1203,15 +1217,56 @@ void flReadRows(const media_list::MediaListCache& c, void* ctx) {
     f->count = c.ready() ? c.trackCount() : static_cast<uint16_t>(0);
     f->truncated = c.truncated();
     f->first = 0;
-    if (!f->ready) return;
-    const uint16_t sel = file_list_view::clampSelection(r->sel, f->count);
-    f->first = file_list_view::windowFirst(s_flFirst, s_flFirstValid, sel, f->count, flc::kRows);
+    if (f->folders != r->folders) s_flFirstValid = false;   // [P17c2] інший режим -> вікно з початку
+    f->folders = r->folders;
+    f->rows = 0;
+    f->sel = 0;
+    f->folderName[0] = '\0';
+    if (!f->ready) {
+        s_flContentValid = false;
+        return;
+    }
+    const bool atRoot = (r->folder == folder_nav::kRoot);
+    if (r->folders) {
+        if (!s_flContentValid || s_flContentId != c.id() || s_flContent.folder != r->folder) {
+            const folder_nav::Tree t = folder_nav::makeTree(c);
+            s_flContentValid = folder_nav::buildContent(t, r->folder, s_flContent);
+            s_flContentId = c.id();
+            s_flFirstValid = false;
+        }
+        if (!s_flContentValid) return;
+        f->rows = folder_nav::rowCount(s_flContent, atRoot);
+        f->sel = folder_view::clampCursor(s_flContent, atRoot, r->sel);
+        uint16_t first = 0;
+        uint16_t count = 0;
+        const char* name = nullptr;
+        if (atRoot) strlcpy(f->folderName, flc::kRootName, sizeof(f->folderName));
+        else if (c.folder(r->folder, first, count, name)) strlcpy(f->folderName, name, sizeof(f->folderName));
+    } else {
+        f->rows = f->count;
+        f->sel = file_list_view::clampSelection(r->sel, f->count);
+    }
+    f->first = file_list_view::windowFirst(s_flFirst, s_flFirstValid, f->sel, f->rows, flc::kRows);
     s_flFirst = f->first;
     s_flFirstValid = true;
     for (uint8_t i = 0; i < flc::kRows; ++i) {
-        const uint32_t idx = static_cast<uint32_t>(f->first) + i;
-        if (idx < f->count) strlcpy(f->names[i], c.trackName(static_cast<uint16_t>(idx)), sizeof(f->names[i]));
-        else                f->names[i][0] = '\0';
+        const uint32_t n = static_cast<uint32_t>(f->first) + i;
+        f->names[i][0] = '\0';
+        if (n >= f->rows) continue;
+        folder_nav::Row row = {folder_nav::RowKind::File, static_cast<uint16_t>(n)};
+        if (r->folders && !folder_nav::rowAt(s_flContent, atRoot, static_cast<uint16_t>(n), row)) continue;
+        f->kinds[i] = row.kind;
+        f->index[i] = row.index;
+        const char* name = "";
+        uint16_t first = 0;
+        uint16_t count = 0;
+        switch (row.kind) {
+            case folder_nav::RowKind::File:   name = c.trackName(row.index); break;
+            case folder_nav::RowKind::Folder: if (!c.folder(row.index, first, count, name)) name = ""; break;
+            case folder_nav::RowKind::Up:     name = flc::kUpText; break;
+            default:                          name = flc::kEmptyFolderText; break;
+        }
+        strlcpy(f->names[i], name, sizeof(f->names[i]));
     }
 }
 
@@ -1222,6 +1277,7 @@ int32_t flTextWidth(const char* utf8, void*) {
 void flWindowReset() {
     s_flFirstValid = false;
     s_flSigValid = false;
+    s_flContentValid = false;   // [P17c2]
 }
 
 void drawFileList(const AppStateData& s) {
@@ -1235,13 +1291,14 @@ void drawFileList(const AppStateData& s) {
               p.shuffle ? flc::kColorIconOn : flc::kColorIconOff);
     drawGlyph(p.repeat == 1 ? player_view::Glyph::RepeatOne : player_view::Glyph::Repeat, flc::glyphX(flc::kSlotRepeat),
               flc::kGlyphY, p.repeat != 0 ? flc::kColorIconOn : flc::kColorIconOff);
-    drawGlyph(player_view::Glyph::Files, flc::glyphX(flc::kSlotScope), flc::kGlyphY, flc::kColorIconScope);
+    drawGlyph(s.fileListFolders ? player_view::Glyph::Folder : player_view::Glyph::Files,   // [P17c2]
+              flc::glyphX(flc::kSlotScope), flc::kGlyphY, flc::kColorIconScope);
 
     // Нижній рядок (фон завжди; лічильник — коли є список).
     D::fillRect(0, flc::kFooterY, flc::kPanelW, flc::kFooterH, flc::kColorFooterBg);
 
     // Кеш: ≤ kRows імен за кадр. Якщо мʼютекс зайнятий — лишається попередній вміст s_flFrame (перший кадр — «Завантаження...»).
-    FlReadCtx rc = {s.menuSelection, &s_flFrame};
+    FlReadCtx rc = {s.menuSelection, &s_flFrame, s.fileListFolders, s.fileListFolder};
     MediaLink::listRead(flReadRows, &rc);
     const FlFrame& f = s_flFrame;
 
@@ -1256,26 +1313,45 @@ void drawFileList(const AppStateData& s) {
         return;
     }
 
-    const uint16_t sel = file_list_view::clampSelection(s.menuSelection, f.count);
-    const int32_t maxW = flc::kPanelW - flc::kTextX - flc::kTextRightPad;
     for (uint8_t i = 0; i < flc::kRows; ++i) {
-        const uint32_t idx = static_cast<uint32_t>(f.first) + i;
+        const uint32_t n = static_cast<uint32_t>(f.first) + i;
         const int16_t y = static_cast<int16_t>(flc::kRowsTop + i * flc::kRowH);
-        const bool isSel = (idx == sel);
+        const bool isSel = (n == f.sel);
         if (isSel) D::fillRect(0, y, flc::kPanelW, flc::kRowH, flc::kColorSelectionBg);
-        if (idx >= f.count) continue;   // порожній рядок
-        if (static_cast<int32_t>(idx) == s_flCur) {
+        if (n >= f.rows) continue;   // порожній рядок
+        const folder_nav::RowKind kind = f.kinds[i];
+        if (kind == folder_nav::RowKind::File && static_cast<int32_t>(f.index[i]) == s_flCur) {
             D::fillRect(flc::kMarkX, static_cast<int16_t>(y + flc::kMarkDy), flc::kMarkW, flc::kMarkH, flc::kColorMark);
         }
+        uint16_t color = isSel ? flc::kColorTextSel : flc::kColorText;
+        int16_t x = flc::kTextX;
+        if (kind == folder_nav::RowKind::Folder) {
+            drawGlyph(player_view::Glyph::Folder, x, static_cast<int16_t>(y + flc::kRowGlyphDy), color);
+            x = flc::kFolderTextX;
+        } else if (kind == folder_nav::RowKind::EmptyNote) {
+            color = flc::kColorStatus;
+        }
+        const int32_t maxW = flc::kPanelW - x - flc::kTextRightPad;
         player_view::sanitizeText(f.names[i], s_flSan, sizeof(s_flSan));   // символи, яких немає у шрифті, -> '?'
         file_list_view::fitName(s_flSan, s_flFit, sizeof(s_flFit), maxW, flTextWidth, nullptr);
-        D::drawText(s_flFit, flc::kTextX, static_cast<int16_t>(y + flc::kTextDy), FontSize::Small,
-                    isSel ? flc::kColorTextSel : flc::kColorText);
+        D::drawText(s_flFit, x, static_cast<int16_t>(y + flc::kTextDy), FontSize::Small, color);
     }
 
     char counter[flc::kCounterBytes];
-    if (file_list_view::formatCounter(sel, f.count, f.truncated, counter, sizeof(counter)) > 0) {
-        D::drawText(counter, flc::kFooterPadX, flc::kFooterTextY, FontSize::Small, flc::kColorCounter);
+    if (!f.folders) {
+        if (file_list_view::formatCounter(f.sel, f.count, f.truncated, counter, sizeof(counter)) > 0) {
+            D::drawText(counter, flc::kFooterPadX, flc::kFooterTextY, FontSize::Small, flc::kColorCounter);
+        }
+    } else if (s_flContentValid) {   // [P17c2] назва папки ліворуч, «N/M» праворуч
+        folder_view::formatCounter(s_flContent, s_flContent.folder == folder_nav::kRoot, f.sel, f.truncated, counter,
+                                   sizeof(counter));
+        const int32_t cw = UiFonts::textWidth(counter, FontSize::Small);
+        D::drawText(counter, static_cast<int16_t>(flc::kPanelW - flc::kFooterPadX - cw), flc::kFooterTextY,
+                    FontSize::Small, flc::kColorCounter);
+        player_view::sanitizeText(f.folderName, s_flSan, sizeof(s_flSan));
+        file_list_view::fitName(s_flSan, s_flFit, sizeof(s_flFit),
+                                flc::kPanelW - 2 * flc::kFooterPadX - flc::kFooterGap - cw, flTextWidth, nullptr);
+        D::drawText(s_flFit, flc::kFooterPadX, flc::kFooterTextY, FontSize::Small, flc::kColorCounter);
     }
 }
 

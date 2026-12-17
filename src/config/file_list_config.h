@@ -44,6 +44,11 @@ constexpr const char* kNoFilesText  = "Немає файлів";
 constexpr const char* kEllipsis     = "...";
 constexpr const char* kTruncMark    = "*";   // біля лічильника: список обрізано (модулем або кешем S3)
 
+// --- [P17c2] Режим «за папками» ---
+constexpr const char* kUpText          = "..";
+constexpr const char* kEmptyFolderText = "Порожня папка";
+constexpr const char* kRootName        = "/";   // назва кореня в нижньому рядку
+
 // --- Шапка ---
 constexpr int16_t kHeaderH      = 30;
 constexpr int16_t kHeaderPadX   = 8;
@@ -86,10 +91,25 @@ constexpr int16_t kFooterH     = kPanelH - kRowsBottom;   // 26
 constexpr int16_t kFooterTextY = kFooterY + (kFooterH - display_cfg::kFontSmallPx) / 2;
 constexpr int16_t kFooterPadX  = 8;
 
+// [P17c2] Рядок папки: піктограма перед імʼям; нижній рядок: назва папки ліворуч, «N/M» праворуч.
+constexpr int16_t kFolderTextX = kTextX + kGlyphW + 6;
+constexpr int16_t kRowGlyphDy  = (kRowH - kGlyphH) / 2;
+constexpr int16_t kFooterGap   = 12;   // мінімальний проміжок між назвою папки й лічильником
+
 // --- Буфери (статичні, display-задача) ---
 constexpr size_t kNameRawBytes = media_list_cfg::kTrackNameMax + 1;   // сире імʼя з кешу (≤ 96 Б + '\0')
 constexpr size_t kNameFitBytes = media_list_cfg::kTrackNameMax + 8;   // після sanitizeText + "..." (cap >= довжина + 8)
 constexpr size_t kCounterBytes = 24;                                  // «65535/65535*»
+
+// --- [P17c1] Навігація по папках (core/folder_nav.*) ---
+// Глибина стека курсорів = максимальна глибина запису папки в кеші списку (media_list_cfg::kMaxFolderDepth: корінь = 0,
+// тож зайти можна максимум на kMaxFolderDepth рівнів). Записи глибше за kMaxDepth ігноруються (їх не видно в списку).
+constexpr uint8_t kMaxDepth = static_cast<uint8_t>(media_list_cfg::kMaxFolderDepth);
+// Скільки підпапок одного рівня вміщає модель вмісту папки (масив індексів у FolderContent). Файли папки — суцільний
+// діапазон треків кеша, окремо їх не зберігаємо.
+constexpr size_t kMaxSubfolders = media_list_cfg::kMaxFolders;
+// Стеля рядків моделі одного екрана: «..» + підпапки + файли (або «порожня папка»). Не менше за kMaxTracks кеша.
+constexpr size_t kMaxFolderRows = static_cast<size_t>(media_list_cfg::kMaxTracks) + media_list_cfg::kMaxFolders + 2;
 
 // --- Кольори (ті самі, що в списку станцій) ---
 constexpr uint16_t kColorBg          = slc::kColorBg;
@@ -107,6 +127,8 @@ constexpr uint16_t kColorIconOn      = pc::kColorIconOn;       // shuffle / repe
 constexpr uint16_t kColorIconOff     = pc::kColorIconOff;      // вимкнено
 constexpr uint16_t kColorIconScope   = pc::kColorIconOn;       // «файли» / «папки» (завжди «увімкнено»)
 
+static_assert(kMaxDepth >= 1, "folder navigation needs at least one level");
+static_assert(kMaxFolderRows >= media_list_cfg::kMaxTracks && kMaxFolderRows <= 65535, "folder rows must fit uint16_t and cover the cache");
 static_assert(kRows >= 2 && kRows <= kMaxVisibleRows, "file list rows out of range");
 static_assert(kRowsTop > kHeaderLineY, "rows must start below the header line");
 static_assert(kRowsBottom <= kPanelH, "file list rows leave the panel");
