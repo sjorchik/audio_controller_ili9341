@@ -10,6 +10,7 @@
 #include "config/input_config.h"
 #include "config/pins.h"
 #include "core/events.h"
+#include "input/button_logic.h"
 
 namespace cfg = input_cfg;
 
@@ -24,13 +25,14 @@ struct ButtonDef {
     bool longPressEnabled;  // довге натискання (прапорець з input_config.h)
     bool repeatEnabled;     // автоповтор при утриманні (лише стрілки)
     uint32_t veryLongMs;    // [Prompt 28] дуже довге утримання, мс (0 = немає; лише POWER)
+    bool longWithRepeat = false;  // [P17a] повтор І довге в одному натисканні (лише DOWN)
 };
 
 constexpr ButtonDef kButtons[] = {
     {pins::kBtnPower, Action::POWER,     EventSource::BUTTON,  "POWER",     cfg::kBtnLongPressPower,  false, cfg::kPowerRestartHoldMs},
     // [P12a] Рядок UP прибрано: GPIO21 (колишній pins::kBtnUp) тепер вихід MUTE підсилювача (pins::kAmpMute);
     // кнопки UP на платі немає. Action::UP лишається в enum (IR / веб), з GPIO більше не генерується.
-    {pins::kBtnDown,  Action::DOWN,      EventSource::BUTTON,  "DOWN",      cfg::kBtnLongPressDown,   true,  0},
+    {pins::kBtnDown,  Action::DOWN,      EventSource::BUTTON,  "DOWN",      cfg::kBtnLongPressDown,   true,  0, cfg::kBtnLongWithRepeatDown},
     {pins::kBtnLeft,  Action::LEFT,      EventSource::BUTTON,  "LEFT",      cfg::kBtnLongPressLeft,   true,  0},
     {pins::kBtnRight, Action::RIGHT,     EventSource::BUTTON,  "RIGHT",     cfg::kBtnLongPressRight,  true,  0},
     {pins::kBtnOk,    Action::OK,        EventSource::BUTTON,  "OK",        cfg::kBtnLongPressOk,     false, 0},
@@ -52,7 +54,7 @@ struct ButtonState {
     bool ignoreUntilRelease = false;  // кнопка була натиснута при старті задачі
 };
 
-enum class Kind : uint8_t { Short, Repeat, Long, VeryLong };  // [Prompt 28] +VeryLong
+enum class Kind : uint8_t { Short, Repeat, Long, VeryLong, LateShort };  // [Prompt 28] +VeryLong, [P17a] +LateShort
 
 TaskHandle_t s_task = nullptr;
 std::atomic<uint32_t> s_dropped{0};
@@ -67,13 +69,18 @@ void emit(const ButtonDef& def, Kind kind) {
     const bool isVeryLong = (kind == Kind::VeryLong);
     // [Prompt 28] Дуже довге — це теж довге (longPress = true): старі споживачі його ігнорують.
     const bool isLong = (kind == Kind::Long) || isVeryLong;
+    const bool isLate = (kind == Kind::LateShort);  // [P17a]
 
 #if INPUT_DEBUG
     Serial.printf("[BTN] %s %s\n", def.name,
-                  isVeryLong ? "very-long" : (isLong ? "long" : (isRepeat ? "repeat" : "short")));
+                  isVeryLong ? "very-long"
+                  : isLong   ? "long"
+                  : isRepeat ? "repeat"
+                  : isLate   ? "late-release"
+                             : "short");
 #endif
 
-    const Event ev{def.action, def.source, isRepeat, isLong, 0, isVeryLong};
+    const Event ev{def.action, def.source, isRepeat, isLong, 0, isVeryLong, isLate};
     if (!EventBus::post(ev, 0)) {
         s_dropped.fetch_add(1);
 #if INPUT_DEBUG
@@ -98,11 +105,16 @@ void processButton(const ButtonDef& def, ButtonState& st, bool rawPressed, uint3
             st.veryLongSent = false;  // [Prompt 28]
             st.repeating = false;
         } else {
-            // Відпускання: коротка подія лише якщо не було ні довгого, ні повторів.
+            // Відпускання: коротка подія, якщо не було ні довгого, ні повторів;
+            // [P17a] для longWithRepeat після повторів, але до порога довгого — LateShort.
             if (st.ignoreUntilRelease) {
                 st.ignoreUntilRelease = false;
-            } else if (!st.longSent && !st.repeating) {
-                emit(def, Kind::Short);
+            } else {
+                switch (button_logic::onRelease(def.longWithRepeat, st.longSent, st.repeating)) {
+                    case button_logic::Release::Short:     emit(def, Kind::Short); break;
+                    case button_logic::Release::LateShort: emit(def, Kind::LateShort); break;
+                    case button_logic::Release::None:      break;
+                }
             }
             return;
         }
@@ -118,6 +130,11 @@ void processButton(const ButtonDef& def, ButtonState& st, bool rawPressed, uint3
         if ((now - st.lastRepeatMs) >= cfg::kBtnRepeatPeriodMs) {
             st.lastRepeatMs = now;
             emit(def, Kind::Repeat);
+        }
+        // [P17a] Довге поверх повторів (повтори не зупиняються).
+        if (button_logic::longDuringRepeat(def.longWithRepeat, st.longSent, held, cfg::kBtnLongPressMs)) {
+            st.longSent = true;
+            emit(def, Kind::Long);
         }
     } else if (!st.longSent) {
         // Що настане раніше, те й блокує друге в межах цього натискання.

@@ -473,6 +473,7 @@ const char* actionName(Action a) {
         case Action::BALANCE_DOWN: return "BALANCE_DOWN";
         case Action::GAIN_UP:      return "GAIN_UP";
         case Action::GAIN_DOWN:    return "GAIN_DOWN";
+        case Action::PLAYER_LIST_OPEN: return "PLAYER_LIST_OPEN";
     }
     return "?";
 }
@@ -1943,7 +1944,7 @@ void syncPlayerState(bool force) {
 #endif
 }
 
-// Довге OK на Player: джерело SD -> USB -> BT -> SD (з none — SD). Недоступні джерела не пропускаємо:
+// [P17a] Довге DOWN на Player (до P17a — довге OK): джерело SD -> USB -> BT -> SD (з none — SD). Недоступні джерела не пропускаємо:
 // відповідь ERR модуля потрапляє в стан.
 void playerCycleSource() {
     const LinkState link = MediaLink::linkState();
@@ -1964,6 +1965,11 @@ void playerCycleSource() {
     const bool ok = MediaLink::selectSource(target);
     PLAYER_LOG("source %s -> %s (%s)\n", media_proto::sourceName(player_bridge::srcToProto(cur)),
                media_proto::sourceName(target), ok ? "sent" : "not queued");
+}
+
+// [P17a] Довге OK на Player: «відкрити список файлів». Екрана ще немає (P17b / P17c) — лише лог.
+void requestPlayerList() {
+    APP_LOG("player list requested\n");
 }
 
 void enterStandby() {
@@ -2367,7 +2373,13 @@ void handleMainEvent(const Event& e) {
             if (plain) stepInput(cfg::kInputUpStep);
             break;
         case Action::DOWN:
-            if (plain) stepInput(cfg::kInputDownStep);
+            // [P17a] Довге DOWN буває лише від кнопки й лише на Player (фільтр у handleLocked):
+            // наступне джерело. lateRelease має repeat = longPress = false, тобто проходить як plain.
+            if (e.longPress) {
+                if (s_input == inputs_cfg::kPlayer) playerCycleSource();
+            } else if (!e.repeat) {
+                stepInput(cfg::kInputDownStep);
+            }
             break;
         case Action::LEFT:
             if (plain && s_input == 0 && s_mode != Mode::WifiSetup) {
@@ -2391,13 +2403,16 @@ void handleMainEvent(const Event& e) {
                     togglePlayPause();
                 }
             } else if (s_input == inputs_cfg::kPlayer && s_mode != Mode::WifiSetup) {  // [P2]
-                // Коротке OK = play / pause модуля; довге утримання (одна подія, repeat = false) = цикл джерел.
+                // Коротке OK = play / pause модуля; [P17a] довге = відкрити список файлів.
                 if (e.longPress) {
-                    playerCycleSource();
+                    requestPlayerList();
                 } else if (!e.repeat) {
                     playerCommand(player_logic::mapKey(player_logic::Key::Ok, s_input, inputs_cfg::kPlayer));
                 }
             }
+            break;
+        case Action::PLAYER_LIST_OPEN:  // [P17a] та сама дія, якщо прийде подією
+            if (plain && s_input == inputs_cfg::kPlayer) requestPlayerList();
             break;
         case Action::ENC_CW:  adjustParam(AdjustTarget::Volume, +step); break;   // [Prompt 49a] завжди гучність
         case Action::ENC_CCW: adjustParam(AdjustTarget::Volume, -step); break;
@@ -2706,6 +2721,14 @@ void handleLocked(const Event& e) {
 
     if (s_mode == Mode::OtaUpdate) {
         return;  // [Prompt 16] під час прошивки ігноруємо все, включно з POWER
+    }
+
+    // [P17a] Довге й «пізнє відпускання» DOWN існують лише заради входу Player. В усіх інших
+    // контекстах (інші входи, список станцій, EQ, standby, WifiSetup, IrLearn) відкидаємо ТУТ,
+    // щоб поведінка DOWN лишилась такою, як до P17a.
+    if (e.action == Action::DOWN && e.source == EventSource::BUTTON && (e.longPress || e.lateRelease) &&
+        (s_mode != Mode::ExternalInput || s_input != inputs_cfg::kPlayer)) {
+        return;
     }
 
     if (s_mode == Mode::IrLearn) {

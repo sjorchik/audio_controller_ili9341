@@ -73,6 +73,11 @@ constexpr bool kBtnLongPressRight  = false;
 constexpr bool kBtnLongPressOk     = true;
 constexpr bool kBtnLongPressEncBtn = true;
 
+// [P17a] DOWN має і повтор, і довге (kBtnLongPressMs): повтори йдуть як раніше, а на порозі
+// довгого додається одна подія longPress; відпускання між початком повторів і порогом дає
+// подію lateRelease. Кому вони потрібні, вирішує AppController (лише вхід Player).
+constexpr bool kBtnLongWithRepeatDown = true;
+
 // [Prompt 28] Дуже довге утримання POWER = «тихий» перезапуск контролера. Подію
 // (Event::veryLongPress) драйвер кнопок шле, коли утримання сягнуло цього часу; сама
 // послідовність перезапуску — в AppController. Має бути ПОМІТНО довшим за kBtnLongPressMs,
@@ -123,6 +128,8 @@ constexpr uint8_t  kEncAccelMultiplier  = 3;
 static_assert(kBtnPollMs > 0, "kBtnPollMs must be > 0");
 static_assert(kBtnDebounceMs >= kBtnPollMs, "debounce must be >= poll period");
 static_assert(kBtnRepeatPeriodMs >= kBtnPollMs, "repeat period must be >= poll period");
+static_assert(!kBtnLongWithRepeatDown || kBtnLongPressMs > kBtnRepeatDelayMs,
+              "long press must come after the repeat delay");
 static_assert(kBootSamplePeriodMs > 0, "kBootSamplePeriodMs must be > 0");
 static_assert(kPowerRestartHoldMs == 0 ||
                   (kBtnLongPressPower && kPowerRestartHoldMs >= 2 * kBtnLongPressMs),

@@ -74,16 +74,17 @@ static void adjustParam(AdjustTarget, int) {}
 static void openEq() {}
 static void eqTouch() {}
 static void eqMoveSelection(int) {}
-static void eqAdjustSelected(int) {}
+static void eqAdjustSelected(int) { t("eqAdj"); }
 static void selectFromList() {}
 static void closeStationList() {}
-static void moveListSelection(int) {}
-static void openStationList() {}
+static void moveListSelection(int) { t("move"); }
+static void openStationList() { t("stationList"); }
 static void togglePlayPause() {}
-static void stepInput(int) {}
+static void stepInput(int) { t("step"); }
 static void stepStation(int) {}
 static void playerCommand(int) { t("playerCommand"); }
-static void playerCycleSource() {}
+static void playerCycleSource() { t("cycle"); }
+static void requestPlayerList() { t("list"); }
 '''
 
 POST = r'''
@@ -160,6 +161,50 @@ int main() {
             CHECK(s_input == from && g_trace.empty());
         }
     }
+    // [P17a] Кнопки DOWN / OK.
+    auto btn = [](Action a, bool repeat, bool longPress, bool late) {
+        Event e{a, EventSource::BUTTON, repeat};
+        e.longPress = longPress;
+        e.lateRelease = late;
+        handleLocked(e);
+    };
+    for (int in = 0; in < 4; ++in) {
+        const bool pl = (in == 3);
+        reset(modeFor(in), in);
+        btn(Action::DOWN, false, false, false);
+        CHECK(g_trace.find("step") != std::string::npos);
+        reset(modeFor(in), in);
+        btn(Action::DOWN, false, true, false);
+        CHECK(g_trace.find("cycle") != std::string::npos ? pl : !pl);
+        CHECK(g_trace.find("step") == std::string::npos);
+        reset(modeFor(in), in);
+        btn(Action::DOWN, false, false, true);
+        CHECK((g_trace.find("step") != std::string::npos) == pl);
+        reset(modeFor(in), in);
+        btn(Action::DOWN, true, false, false);
+        CHECK(g_trace.find("step") == std::string::npos && g_trace.find("cycle") == std::string::npos);
+        reset(modeFor(in), in);
+        btn(Action::OK, false, true, false);
+        CHECK((g_trace.find("list ") == 0) == pl);
+        CHECK(g_trace.find("cycle") == std::string::npos);
+        // EQ: довге / пізнє DOWN ігноруються, повтор працює.
+        reset(Mode::Menu, in);
+        s_menuCtx = MenuContext::EqBalance;
+        btn(Action::DOWN, false, true, false);
+        btn(Action::DOWN, false, false, true);
+        CHECK(g_trace.empty());
+        btn(Action::DOWN, true, false, false);
+        CHECK(g_trace.find("eqAdj") != std::string::npos);
+    }
+    // Список станцій: довге / пізнє DOWN не дають зайвого кроку, повтор працює.
+    reset(Mode::Menu, 0);
+    s_menuCtx = MenuContext::StationList;
+    btn(Action::DOWN, false, true, false);
+    btn(Action::DOWN, false, false, true);
+    CHECK(g_trace.empty());
+    btn(Action::DOWN, true, false, false);
+    CHECK(g_trace == "move ");
+
     printf("%s: %d checks, %d failed\n", g_failed ? "FAIL" : "OK", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
